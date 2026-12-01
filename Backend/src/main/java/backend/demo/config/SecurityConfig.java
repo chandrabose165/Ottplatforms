@@ -68,23 +68,64 @@ public class SecurityConfig {
                     "/api/auth/forgot-password",
                     "/api/auth/reset-password",
                     "/api/auth/oauth",
-                    "/api/catalog/**",
-                    "/api/featured/**",
-                    "/api/plans/**",
-                    "/api/games/**",
-                    "/api/live-tv/**",
-                    "/api/sports/**",
-                    "/api/kids/**",
                     "/api/media-assets/**",
                     "/api/playback/*/stream",
                     "/api/playback/*/tracks",
                     "/api/playback/*/subtitles.vtt",
+                    "/api/episodes/*/subtitles.vtt",
                     "/api/support/pages/**",
                     "/api/support/faq",
                     "/api/support/contact",
                     "/h2-console/**"
                 ).permitAll()
-                .requestMatchers("/api/admin/**").hasRole("ADMIN")
+                .requestMatchers(HttpMethod.GET, "/api/games/history").authenticated()
+                .requestMatchers(HttpMethod.GET, "/api/kids/profiles", "/api/kids/parental-controls").authenticated()
+                .requestMatchers(HttpMethod.PUT, "/api/kids/parental-controls").authenticated()
+                .requestMatchers(HttpMethod.POST, "/api/games/*/launch").permitAll()
+                .requestMatchers(HttpMethod.GET,
+                    "/api/catalog/**",
+                    "/api/genres",
+                    "/api/genres/*",
+                    "/api/featured/**",
+                    "/api/plans/**",
+                    "/api/movies",
+                    "/api/movies/genres",
+                    "/api/movies/genre/*",
+                    "/api/movies/*",
+                    "/api/movies/*/details",
+                    "/api/series",
+                    "/api/series/genres",
+                    "/api/series/genre/*",
+                    "/api/series/*",
+                    "/api/series/*/seasons",
+                    "/api/seasons/*/episodes",
+                    "/api/games",
+                    "/api/games/categories",
+                    "/api/games/*",
+                    "/api/live-tv",
+                    "/api/live-tv/channels",
+                    "/api/live-tv/channels/*",
+                    "/api/live-tv/programs",
+                    "/api/sports",
+                    "/api/sports/categories",
+                    "/api/sports/teams",
+                    "/api/sports/tournaments",
+                    "/api/sports/matches",
+                    "/api/sports/matches/*",
+                    "/api/sports/external-status",
+                    "/api/kids",
+                    "/api/kids/content"
+                ).permitAll()
+                .requestMatchers(
+                    "/api/admin/**",
+                    "/api/movies/**",
+                    "/api/series/**",
+                    "/api/seasons/**",
+                    "/api/episodes/*/upload",
+                    "/api/episodes/*/publish"
+                ).hasRole("ADMIN")
+                .requestMatchers(HttpMethod.PUT, "/api/episodes/*").hasRole("ADMIN")
+                .requestMatchers(HttpMethod.DELETE, "/api/episodes/*").hasRole("ADMIN")
                 .anyRequest().authenticated()
             )
             .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);

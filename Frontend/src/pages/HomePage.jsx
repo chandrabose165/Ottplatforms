@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { cineflickApi } from '../api/cineflickApi.js'
 import ContentRow from '../components/ContentRow.jsx'
 import GenrePills from '../components/GenrePills.jsx'
 import HeroBanner from '../components/HeroBanner.jsx'
@@ -39,12 +40,35 @@ function matchesGenre(media, genre) {
   return Array.isArray(media?.tags) && media.tags.some((tag) => tag.toLowerCase() === target)
 }
 
-function HomePage({ catalog, featuredTitles, extraTitles = [], continueWatching: continueWatchingProp, trending: trendingProp, plans, subscription, favorites, watchCounts, userRatings = {}, onFavorite, onSelect, onPlay, onSubscribe, onSeeAll }) {
+function HomePage({ profileId = 'Person', catalog, featuredTitles, extraTitles = [], continueWatching: continueWatchingProp, trending: trendingProp, plans, subscription, favorites, watchCounts, userRatings = {}, onFavorite, onSelect, onPlay, onSubscribe, onSeeAll }) {
   const [activeGenre, setActiveGenre] = useState('All')
+  const [remoteGenreState, setRemoteGenreState] = useState({ key: '', items: null, home: null })
   const topTenRef = useRef(null)
   const isGenreFiltered = activeGenre !== 'All'
+  const genreKey = `${profileId}|${activeGenre}`
+
+  useEffect(() => {
+    let cancelled = false
+    Promise.all([
+      cineflickApi.getByGenre(activeGenre, { profileId }),
+      cineflickApi.getHomeFeed(profileId, activeGenre),
+    ])
+      .then(([genreItems, homeFeed]) => {
+        if (!cancelled) {
+          setRemoteGenreState({
+            key: genreKey,
+            items: Array.isArray(genreItems) ? genreItems : null,
+            home: homeFeed || null,
+          })
+        }
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [activeGenre, genreKey, profileId])
+
   const activeGenreMeta = genres.find((g) => g.label.toLowerCase() === activeGenre.toLowerCase())
-  const baseContinueWatching = continueWatchingProp ?? catalog.filter((media) => media.progress > 0)
+  const activeRemote = remoteGenreState.key === genreKey ? remoteGenreState : null
+  const baseContinueWatching = activeRemote?.home?.continueWatching ?? continueWatchingProp ?? catalog.filter((media) => media.progress > 0)
   const continueWatching = baseContinueWatching.filter((media) => matchesGenre(media, activeGenre))
   const topRatedPool = useMemo(() => {
     const map = new Map()
@@ -53,10 +77,11 @@ function HomePage({ catalog, featuredTitles, extraTitles = [], continueWatching:
     }
     return Array.from(map.values())
   }, [catalog, extraTitles, featuredTitles])
-  const activeGenreItems = useMemo(
-    () => (isGenreFiltered ? topRatedPool.filter((media) => matchesGenre(media, activeGenre)) : []),
-    [activeGenre, isGenreFiltered, topRatedPool],
-  )
+  const activeGenreItems = useMemo(() => {
+    if (!isGenreFiltered) return []
+    if (Array.isArray(activeRemote?.items)) return activeRemote.items
+    return topRatedPool.filter((media) => matchesGenre(media, activeGenre))
+  }, [activeGenre, activeRemote, isGenreFiltered, topRatedPool])
   const mostWatched = topRatedPool
     .filter((media) => (watchCounts[media.id] || 0) > 1 && matchesGenre(media, activeGenre))
     .sort((a, b) => (watchCounts[b.id] || 0) - (watchCounts[a.id] || 0))
@@ -200,12 +225,18 @@ function HomePage({ catalog, featuredTitles, extraTitles = [], continueWatching:
               >
                 {index + 1}
               </span>
-              <img
-                alt={media.title}
-                className="absolute right-2 top-1 z-10 h-[185px] w-[130px] rounded-md border border-white/10 object-cover shadow-xl shadow-black/50 transition duration-300 group-hover:-translate-y-1 group-hover:scale-[1.03] sm:right-3 sm:w-[140px]"
-                loading="lazy"
-                src={media.image}
-              />
+              {media.image ? (
+                <img
+                  alt={media.title}
+                  className="absolute right-2 top-1 z-10 h-[185px] w-[130px] rounded-md border border-white/10 object-cover shadow-xl shadow-black/50 transition duration-300 group-hover:-translate-y-1 group-hover:scale-[1.03] sm:right-3 sm:w-[140px]"
+                  loading="lazy"
+                  src={media.image}
+                />
+              ) : (
+                <div className="absolute right-2 top-1 z-10 flex h-[185px] w-[130px] items-center justify-center rounded-md border border-white/10 bg-slate-800 px-2 text-center text-[11px] font-bold text-slate-300 sm:right-3 sm:w-[140px]">
+                  {media.title}
+                </div>
+              )}
               <span className="absolute bottom-2 right-2 z-20 rounded-sm bg-red-600 px-2 py-1 text-[9px] font-extrabold text-white sm:right-3">
                 Recently added
               </span>

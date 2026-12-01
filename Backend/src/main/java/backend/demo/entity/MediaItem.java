@@ -142,6 +142,27 @@ public class MediaItem {
     @Column(length = 500)
     private String masterPlaylistPath;
 
+    @Column(length = 500)
+    private String backdropUrl;
+
+    @Column(length = 500)
+    private String trailerUrl;
+
+    @Column(length = 500)
+    private String thumbnailUrl;
+
+    @Column(length = 80)
+    private String country;
+
+    @Column(length = 20)
+    private String ageRating = "UA 13+";
+
+    @Column(length = 40)
+    private String contentCategory;
+
+    @Column(length = 30)
+    private String targetAgeGroup;
+
     public String getId() {
         return id;
     }
@@ -476,5 +497,61 @@ public class MediaItem {
 
     public void setMasterPlaylistPath(String masterPlaylistPath) {
         this.masterPlaylistPath = masterPlaylistPath;
+    }
+
+    public String getBackdropUrl() {
+        return backdropUrl;
+    }
+
+    public void setBackdropUrl(String backdropUrl) {
+        this.backdropUrl = backdropUrl;
+    }
+
+    public String getTrailerUrl() {
+        return trailerUrl;
+    }
+
+    public void setTrailerUrl(String trailerUrl) {
+        this.trailerUrl = trailerUrl;
+    }
+
+    public String getThumbnailUrl() {
+        return thumbnailUrl;
+    }
+
+    public void setThumbnailUrl(String thumbnailUrl) {
+        this.thumbnailUrl = thumbnailUrl;
+    }
+
+    public String getCountry() {
+        return country;
+    }
+
+    public void setCountry(String country) {
+        this.country = country;
+    }
+
+    public String getAgeRating() {
+        return ageRating;
+    }
+
+    public void setAgeRating(String ageRating) {
+        this.ageRating = ageRating;
+    }
+
+    public String getContentCategory() {
+        return contentCategory;
+    }
+
+    public void setContentCategory(String contentCategory) {
+        this.contentCategory = contentCategory;
+    }
+
+    public String getTargetAgeGroup() {
+        return targetAgeGroup;
+    }
+
+    public void setTargetAgeGroup(String targetAgeGroup) {
+        this.targetAgeGroup = targetAgeGroup;
     }
 }

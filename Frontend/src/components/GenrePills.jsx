@@ -1,6 +1,23 @@
-const genres = ['All', 'Action', 'Romance', 'Horror', 'Drama', 'Sci-fi', 'Documentary', 'Thriller']
+import { useEffect, useState } from 'react'
+import { cineflickApi } from '../api/cineflickApi.js'
+
+const defaultGenres = ['All', 'Action', 'Romance', 'Horror', 'Drama', 'Sci-fi', 'Documentary', 'Thriller']
 
 function GenrePills({ active, onChange }) {
+  const [genres, setGenres] = useState(defaultGenres)
+
+  useEffect(() => {
+    let cancelled = false
+    cineflickApi.getGenres()
+      .then((res) => {
+        if (!cancelled && Array.isArray(res) && res.length > 0) {
+          setGenres(res)
+        }
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [])
+
   return (
     <div className="mb-6 flex flex-wrap gap-2">
       {genres.map((genre) => (

@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import Icon from './Icon.jsx'
 
-function MediaCard({ media, isFavorite, onSelect, onFavorite }) {
-  const [imageFailed, setImageFailed] = useState(false)
+function MediaCard({ media, onSelect }) {
+  const [failedSrc, setFailedSrc] = useState(null)
+  const imageFailed = !media?.image || failedSrc === media.image
 
   return (
     <article className="group relative shrink-0 w-[160px] sm:w-[180px] cursor-pointer">
@@ -26,7 +27,7 @@ function MediaCard({ media, isFavorite, onSelect, onFavorite }) {
             alt={media.title}
             className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-110"
             loading="lazy"
-            onError={() => setImageFailed(true)}
+            onError={() => setFailedSrc(media.image)}
           />
         )}
 
@@ -59,15 +60,6 @@ function MediaCard({ media, isFavorite, onSelect, onFavorite }) {
             </span>
           )}
         </div>
-
-        {/* Favorite btn always visible */}
-        <button
-          aria-label={isFavorite ? 'Remove from My List' : 'Add to My List'}
-          onClick={(e) => { e.stopPropagation(); onFavorite() }}
-          className="absolute right-2 top-2 grid h-7 w-7 place-items-center rounded-full border border-white/20 bg-black/50 text-white backdrop-blur transition hover:bg-blue-500/80"
-        >
-          <Icon name={isFavorite ? 'check' : 'plus'} className="h-3.5 w-3.5" />
-        </button>
 
         {/* Progress bar */}
         {media.progress > 0 && (

@@ -19,7 +19,7 @@ const secondaryBtnClass =
 const dangerBtnClass =
   'rounded-lg border border-red-500/25 px-3 py-1.5 text-[11px] font-semibold text-red-300 transition hover:border-red-500/50 hover:bg-red-500/10 disabled:opacity-50'
 
-const IN_PROGRESS_STATUSES = new Set(['UPLOADING', 'UPLOADED', 'ANALYZING', 'PROCESSING', 'TRANSCODING', 'PACKAGING'])
+const IN_PROGRESS_STATUSES = new Set(['UPLOADING', 'UPLOADED', 'ANALYZING', 'PROCESSING', 'TRANSCODING', 'GENERATING_HLS', 'PACKAGING'])
 
 function AdminMediaManager({ mediaId, onMediaUpdated, onClose }) {
   const [assets, setAssets] = useState(null)
@@ -45,6 +45,8 @@ function AdminMediaManager({ mediaId, onMediaUpdated, onClose }) {
   const [subFile, setSubFile] = useState(null)
   const [subPreview, setSubPreview] = useState(null)
   const [viewedVtt, setViewedVtt] = useState(null)
+  const [editingMeta, setEditingMeta] = useState(false)
+  const [metaForm, setMetaForm] = useState({ title: '', genre: '', year: '', country: '', ageRating: 'UA 13+', kidsFriendly: false, description: '' })
 
   useEffect(() => {
     let cancelled = false
@@ -109,6 +111,56 @@ function AdminMediaManager({ mediaId, onMediaUpdated, onClose }) {
     } finally {
       setActionBusy(false)
       setVideoUploadPct(null)
+    }
+  }
+
+  async function handleAssetImageOrVideo(uploadFn, file) {
+    if (!file) return
+    setError('')
+    setActionBusy(true)
+    try {
+      const fd = new FormData()
+      fd.append('file', file)
+      const res = await uploadFn(mediaId, fd)
+      setAssets(res)
+      if (res?.media) onMediaUpdated?.(res.media)
+    } catch (err) {
+      setError(err?.message || 'Upload failed')
+    } finally {
+      setActionBusy(false)
+    }
+  }
+
+  function openMetaEditor() {
+    const m = assets?.media || {}
+    setMetaForm({
+      title: m.title || '',
+      genre: m.genre || 'Action',
+      year: m.year ? String(m.year) : String(new Date().getFullYear()),
+      country: m.country || '',
+      ageRating: m.ageRating || 'UA 13+',
+      kidsFriendly: Boolean(m.kidsFriendly),
+      description: m.description || '',
+    })
+    setEditingMeta((v) => !v)
+  }
+
+  async function saveMetadata(e) {
+    e.preventDefault()
+    setError('')
+    setActionBusy(true)
+    try {
+      const res = await cineflickApi.updateAdminContent(mediaId, {
+        ...metaForm,
+        year: metaForm.year ? Number(metaForm.year) : undefined,
+      })
+      setAssets(res)
+      if (res?.media) onMediaUpdated?.(res.media)
+      setEditingMeta(false)
+    } catch (err) {
+      setError(err?.message || 'Failed to save metadata')
+    } finally {
+      setActionBusy(false)
     }
   }
 
@@ -330,6 +382,44 @@ function AdminMediaManager({ mediaId, onMediaUpdated, onClose }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            className={secondaryBtnClass}
+            disabled={actionBusy}
+            onClick={openMetaEditor}
+            type="button"
+          >
+            {editingMeta ? 'Cancel Edit' : 'Edit Details'}
+          </button>
+          <label className={`${secondaryBtnClass} cursor-pointer`}>
+            Poster
+            <input
+              accept="image/png,image/jpeg,image/webp"
+              className="hidden"
+              disabled={actionBusy}
+              onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; handleAssetImageOrVideo(cineflickApi.uploadAdminContentPoster, f) }}
+              type="file"
+            />
+          </label>
+          <label className={`${secondaryBtnClass} cursor-pointer`}>
+            Backdrop
+            <input
+              accept="image/png,image/jpeg,image/webp"
+              className="hidden"
+              disabled={actionBusy}
+              onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; handleAssetImageOrVideo(cineflickApi.uploadAdminContentBackdrop, f) }}
+              type="file"
+            />
+          </label>
+          <label className={`${secondaryBtnClass} cursor-pointer`}>
+            Trailer
+            <input
+              accept={ALLOWED_VIDEO_EXTS.map((e) => `.${e}`).join(',')}
+              className="hidden"
+              disabled={actionBusy}
+              onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; handleAssetImageOrVideo(cineflickApi.uploadAdminContentTrailer, f) }}
+              type="file"
+            />
+          </label>
           <label className={`${secondaryBtnClass} cursor-pointer`}>
             {assets?.originalFilename ? 'Replace Video' : 'Upload Movie Video'}
             <input
@@ -390,6 +480,27 @@ function AdminMediaManager({ mediaId, onMediaUpdated, onClose }) {
             <div className="h-full bg-amber-400 transition-all" style={{ width: `${assets?.processingProgress || 10}%` }} />
           </div>
         </div>
+      )}
+
+      {editingMeta && (
+        <form className="grid gap-2.5 rounded-xl border border-white/10 bg-white/[0.02] p-3 sm:grid-cols-3" onSubmit={saveMetadata}>
+          <input className={inputClass} onChange={(e) => setMetaForm((p) => ({ ...p, title: e.target.value }))} placeholder="Title" required value={metaForm.title} />
+          <input className={inputClass} onChange={(e) => setMetaForm((p) => ({ ...p, genre: e.target.value }))} placeholder="Genre" value={metaForm.genre} />
+          <input className={inputClass} onChange={(e) => setMetaForm((p) => ({ ...p, year: e.target.value }))} placeholder="Year" type="number" value={metaForm.year} />
+          <input className={inputClass} onChange={(e) => setMetaForm((p) => ({ ...p, country: e.target.value }))} placeholder="Country" value={metaForm.country} />
+          <select className={`${inputClass} bg-[#18181f]`} onChange={(e) => setMetaForm((p) => ({ ...p, ageRating: e.target.value }))} value={metaForm.ageRating}>
+            {['U', 'UA 7+', 'UA 13+', 'UA 16+', 'A'].map((r) => <option key={r} value={r}>{r}</option>)}
+          </select>
+          <label className="flex items-center gap-2 text-[11px] text-slate-300">
+            <input checked={metaForm.kidsFriendly} onChange={(e) => setMetaForm((p) => ({ ...p, kidsFriendly: e.target.checked }))} type="checkbox" />
+            Kids-Friendly
+          </label>
+          <textarea className="min-h-16 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-xs text-white outline-none sm:col-span-3" onChange={(e) => setMetaForm((p) => ({ ...p, description: e.target.value }))} placeholder="Description" value={metaForm.description} />
+          <div className="flex justify-end gap-2 sm:col-span-3">
+            <button className={secondaryBtnClass} onClick={() => setEditingMeta(false)} type="button">Cancel</button>
+            <button className="rounded-lg bg-red-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-red-500" disabled={actionBusy} type="submit">Save Details</button>
+          </div>
+        </form>
       )}
 
       {assets?.processingError && (

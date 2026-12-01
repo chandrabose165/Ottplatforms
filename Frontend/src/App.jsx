@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { cineflickApi, getAuthToken, setAuthToken } from './api/cineflickApi.js'
 import { DownloadsView, HelpSupportView, ParentalControlsView, WatchHistoryView } from './components/AccountViews.jsx'
 import AuthPage from './components/AuthPage.jsx'
+import SplashScreen from './components/SplashScreen.jsx'
 import AdminPage from './pages/AdminPage.jsx'
-import ContentRow from './components/ContentRow.jsx'
 import LandingPage from './components/LandingPage.jsx'
 import MediaModal from './components/MediaModal.jsx'
 import PageHeader from './components/PageHeader.jsx'
@@ -18,11 +18,12 @@ import MoviesPage from './pages/MoviesPage.jsx'
 import SearchResultsPage from './pages/SearchResultsPage.jsx'
 import SeriesPage from './pages/SeriesPage.jsx'
 import SportsPage from './pages/SportsPage.jsx'
-import { catalog, featuredTitles, subscriptionPlans } from './data/catalog.js'
+import { subscriptionPlans } from './data/catalog.js'
 
 const subscriptionPlanKey = 'cineflick.subscriptionPlan'
 const subscriptionExpiryKey = 'cineflick.subscriptionExpiresAt'
 const profileWatchCountsKey = 'cineflick.profileWatchCounts'
+const autoplayNextEpisodeKey = 'cineflick.autoplayNextEpisode'
 const routeByNav = {
   Home: '/home',
   Movies: '/movies',
@@ -31,7 +32,6 @@ const routeByNav = {
   Sports: '/sports',
   Games: '/games',
   Kids: '/kids',
-  'My List': '/my-list',
   Settings: '/settings',
   'Watch History': '/history',
   Downloads: '/downloads',
@@ -46,7 +46,6 @@ const navByRoute = {
   '/sports': 'Sports',
   '/games': 'Games',
   '/kids': 'Kids',
-  '/my-list': 'My List',
   '/settings': 'Settings',
   '/history': 'Watch History',
   '/downloads': 'Downloads',
@@ -91,6 +90,7 @@ function loadProfileWatchCounts() {
 
 export default function App() {
   const [pathname, setPathname] = useState(() => normalizePath(window.location.pathname))
+  const [showSplash, setShowSplash] = useState(true)
   const [loggedIn, setLoggedIn] = useState(false)
   const [showAuth, setShowAuth] = useState(() =>
     ['/login', '/register'].includes(normalizePath(window.location.pathname))
@@ -103,7 +103,7 @@ export default function App() {
   )
   const [search, setSearch] = useState('')
   const [searchFilters, setSearchFilters] = useState(defaultSearchFilters)
-  const [favorites, setFavorites] = useState(['dune-two', 'rrr', 'oppenheimer'])
+  const [favorites, setFavorites] = useState([])
   const [favoriteItems, setFavoriteItems] = useState([])
   const favoritesSyncSeq = useRef(0)
   const pendingFavoriteToggle = useRef(0)
@@ -112,14 +112,19 @@ export default function App() {
   const [activeProfile, setActiveProfile] = useState('Person')
   const [profileWatchCounts, setProfileWatchCounts] = useState(loadProfileWatchCounts)
   const [subscription, setSubscription] = useState(loadSubscription)
-  const [catalogItems, setCatalogItems] = useState(catalog)
-  const [featuredItems, setFeaturedItems] = useState(featuredTitles)
+  const [autoplayNextEpisode, setAutoplayNextEpisode] = useState(
+    () => localStorage.getItem(autoplayNextEpisodeKey) !== 'false',
+  )
+  const [catalogItems, setCatalogItems] = useState([])
+  const [featuredItems, setFeaturedItems] = useState([])
   const [plans, setPlans] = useState(subscriptionPlans)
   const [homeTrending, setHomeTrending] = useState(null)
   const [currentUser, setCurrentUser] = useState(null)
+  const [sessionChecked, setSessionChecked] = useState(() => !getAuthToken())
   const [preferences, setPreferences] = useState({ autoplay: true, notifications: true, dataSaver: false })
   const [userRatings, setUserRatings] = useState({})
   const [watchedProgress, setWatchedProgress] = useState({})
+  const completeSplash = useCallback(() => setShowSplash(false), [])
 
   // ── ALL hooks must come before any conditional return ──
   useEffect(() => {
@@ -163,14 +168,14 @@ export default function App() {
     async function loadPublicData() {
       try {
         const [remoteFeatured, remoteCatalog, remotePlans, remoteHome] = await Promise.all([
-          cineflickApi.getFeatured(),
+          cineflickApi.getFeatured(activeProfile),
           cineflickApi.getCatalog({ profileId: activeProfile }),
           cineflickApi.getPlans(),
           cineflickApi.getHomeFeed(activeProfile, 'All'),
         ])
         if (cancelled) return
-        if (Array.isArray(remoteFeatured) && remoteFeatured.length > 0) setFeaturedItems(remoteFeatured)
-        if (Array.isArray(remoteCatalog) && remoteCatalog.length > 0) setCatalogItems(remoteCatalog)
+        if (Array.isArray(remoteFeatured)) setFeaturedItems(remoteFeatured)
+        if (Array.isArray(remoteCatalog)) setCatalogItems(remoteCatalog)
         if (Array.isArray(remotePlans) && remotePlans.length > 0) setPlans(remotePlans)
         if (Array.isArray(remoteHome?.trending)) setHomeTrending(remoteHome.trending)
       } catch {
@@ -235,7 +240,9 @@ export default function App() {
           })
           .catch(() => {})
       } catch {
-        setAuthToken(null)
+        if (!cancelled) setAuthToken(null)
+      } finally {
+        if (!cancelled) setSessionChecked(true)
       }
     }
 
@@ -319,24 +326,98 @@ export default function App() {
       .catch(() => {})
   }
 
-  function startPlayback(media) {
-    setProfileWatchCounts((current) => {
-      const profileCounts = current[activeProfile] || {}
-      return {
-        ...current,
-        [activeProfile]: {
-          ...profileCounts,
-          [media.id]: (profileCounts[media.id] || 0) + 1,
-        },
+  async function startPlayback(media) {
+    if (!media) return
+    if (media.type === 'Live TV' && !media.liveStreamUrl && String(media.id || '').startsWith('live-')) {
+      const chId = Number(String(media.id).replace('live-', ''))
+      if (Number.isFinite(chId) && chId > 0) {
+        try {
+          const stream = await cineflickApi.watchLiveChannel(chId)
+          setPlayingMedia({
+            ...media,
+            liveChannelId: chId,
+            liveStreamUrl: stream?.streamUrl || null,
+            streamFormat: stream?.streamFormat || 'HLS',
+          })
+        } catch {
+          navigate('Live TV')
+        }
+        return
       }
-    })
-    if (getAuthToken()) {
-      cineflickApi.startPlayback({ profileId: activeProfile, mediaId: media.id })
-        .then(() => refreshHomeTrending(activeProfile))
-        .catch(() => {})
     }
-    const saved = watchedProgress[activeProfile]?.[media.id]
-    setPlayingMedia(saved ? { ...media, progress: saved.progress, elapsedSeconds: saved.elapsedSeconds } : media)
+    if (media.type === 'Sports' && !media.liveStreamUrl && !media.sportsEventId) {
+      try {
+        const stream = await cineflickApi.getSportsStream(media.id)
+        setPlayingMedia({
+          ...media,
+          sportsEventId: media.id,
+          liveStreamUrl: stream?.hasLiveStream ? stream.liveStreamUrl : stream?.highlightPlaylistUrl,
+        })
+      } catch {
+        navigate('Sports')
+      }
+      return
+    }
+    if (media.type === 'Games') {
+      try {
+        const launched = await cineflickApi.launchGame(media.id, activeProfile)
+        if (launched?.launchUrl) {
+          window.open(launched.launchUrl, '_blank', 'noopener,noreferrer')
+          return
+        }
+      } catch {
+        // fallback to Games section
+      }
+      navigate('Games')
+      return
+    }
+    if (media.type === 'Series' && !media.episodeId && !media.isTrailer) {
+      try {
+        const seriesDetails = await cineflickApi.getSeriesDetails(media.id, activeProfile)
+        const targetEp = seriesDetails?.continueWatchingEpisode
+          || seriesDetails?.seasons?.[0]?.episodes?.[0]
+        if (targetEp) {
+          const matchedSeason = seriesDetails?.seasons?.find((s) => s.id === targetEp.seasonId)
+          const seasonNum = matchedSeason?.seasonNumber || 1
+          setPlayingMedia({
+            ...media,
+            episodeId: targetEp.id,
+            seriesId: media.id,
+            title: `${media.title} · S${seasonNum}:E${targetEp.episodeNumber} ${targetEp.title}`,
+            duration: targetEp.duration,
+            elapsedSeconds: targetEp.elapsedSeconds || 0,
+            progress: targetEp.progress || 0,
+          })
+          return
+        }
+      } catch {
+        // fall through to modal
+      }
+      setSelectedMedia(media)
+      return
+    }
+    if (!media?.episodeId && !media?.liveChannelId && !media?.sportsEventId && !media?.isTrailer) {
+      setProfileWatchCounts((current) => {
+        const profileCounts = current[activeProfile] || {}
+        return {
+          ...current,
+          [activeProfile]: {
+            ...profileCounts,
+            [media.id]: (profileCounts[media.id] || 0) + 1,
+          },
+        }
+      })
+      if (getAuthToken()) {
+        cineflickApi.startPlayback({ profileId: activeProfile, mediaId: media.id })
+          .then(() => refreshHomeTrending(activeProfile))
+          .catch(() => {})
+      }
+    }
+    const savedKey = media?.episodeId ? `ep-${media.episodeId}` : media.id
+    const saved = watchedProgress[activeProfile]?.[savedKey]
+    setPlayingMedia(saved && !media?.episodeId && !media?.isTrailer
+      ? { ...media, progress: saved.progress, elapsedSeconds: saved.elapsedSeconds }
+      : media)
   }
 
   function navigatePath(path, { replace = false } = {}) {
@@ -347,8 +428,37 @@ export default function App() {
     setPathname(path)
   }
 
+  function handleAdminLogin(authSession) {
+    setAuthToken(authSession.token)
+    setCurrentUser(authSession.user)
+    setSubscription(authSession.subscription || null)
+    setLoggedIn(true)
+    setSessionChecked(true)
+  }
+
+  function handleAdminLogout() {
+    cineflickApi.logout()
+    setAuthToken(null)
+    setCurrentUser(null)
+    setSubscription(null)
+    setLoggedIn(false)
+  }
+
+  if (showSplash) {
+    return <SplashScreen onComplete={completeSplash} />
+  }
+
   if (normalizedPath === '/admin') {
-    return <AdminPage onBack={() => navigatePath('/')} />
+    return (
+      <AdminPage
+        isAdmin={loggedIn && currentUser?.role?.toUpperCase() === 'ADMIN'}
+        user={currentUser}
+        checkingSession={!sessionChecked}
+        onAdminLogin={handleAdminLogin}
+        onLogout={handleAdminLogout}
+        onBack={() => navigatePath('/')}
+      />
+    )
   }
 
   if (!loggedIn && !showAuth) {
@@ -435,7 +545,6 @@ export default function App() {
     )
   }
 
-  const myList = favorites.map((id) => allKnownMedia.get(id)).filter(Boolean)
   const hasActiveFilters = Object.values(searchFilters).some((value) => value !== 'All')
 
   function toggleFavorite(id) {
@@ -506,6 +615,11 @@ export default function App() {
     }
   }
 
+  function updateAutoplayNextEpisode(enabled) {
+    setAutoplayNextEpisode(enabled)
+    localStorage.setItem(autoplayNextEpisodeKey, String(enabled))
+  }
+
   function handleRateMedia(mediaId, stars) {
     setUserRatings((cur) => ({ ...cur, [mediaId]: stars }))
   }
@@ -516,12 +630,25 @@ export default function App() {
   if (playingMedia) {
     return (
       <VideoPlayer
+        key={playingMedia.episodeId ? `ep-${playingMedia.episodeId}` : playingMedia.id}
         media={playingMedia}
         profileId={activeProfile}
         plans={plans}
         hasSubscription={Boolean(subscription)}
+        autoplayNextEpisode={autoplayNextEpisode}
         onSubscribe={activateSubscription}
         onProgressUpdate={handleProgressUpdate}
+        onPlayNextEpisode={(nextInfo) => {
+          setPlayingMedia((curr) => ({
+            ...curr,
+            id: nextInfo.seriesId || curr.id,
+            seriesId: nextInfo.seriesId || curr.seriesId,
+            episodeId: nextInfo.nextEpisodeId,
+            title: `${nextInfo.seriesTitle || curr.title} · S${nextInfo.nextSeasonNumber}:E${nextInfo.nextEpisodeNumber} ${nextInfo.nextEpisodeTitle}`,
+            elapsedSeconds: 0,
+            progress: 0,
+          }))
+        }}
         onClose={() => setPlayingMedia(null)}
       />
     )
@@ -569,6 +696,7 @@ export default function App() {
             />
           ) : activeNav === 'Home' ? (
             <HomePage
+              profileId={activeProfile}
               catalog={effectiveCatalog}
               featuredTitles={featuredItems}
               extraTitles={[...favoriteItems, ...continueWatchingItems]}
@@ -586,9 +714,9 @@ export default function App() {
               onSeeAll={navigate}
             />
           ) : activeNav === 'Movies' ? (
-            <MoviesPage items={visibleCatalog} {...sharedRowProps} />
+            <MoviesPage items={visibleCatalog} profileId={activeProfile} {...sharedRowProps} />
           ) : activeNav === 'Series' ? (
-            <SeriesPage items={visibleCatalog} {...sharedRowProps} />
+            <SeriesPage items={visibleCatalog} profileId={activeProfile} {...sharedRowProps} />
           ) : activeNav === 'Live TV' ? (
             <LiveTVPage onPlay={startPlayback} />
           ) : activeNav === 'Sports' ? (
@@ -596,17 +724,7 @@ export default function App() {
           ) : activeNav === 'Games' ? (
             <GamesPage search={search} />
           ) : activeNav === 'Kids' ? (
-            <KidsPage {...sharedRowProps} />
-          ) : activeNav === 'My List' ? (
-            <>
-              <PageHeader title="My List" icon="bookmark" />
-              <ContentRow
-                title="Your Saved Titles"
-                items={myList}
-                emptyMessage="Add movies or shows to your list to see them here."
-                {...sharedRowProps}
-              />
-            </>
+            <KidsPage profileId={activeProfile} {...sharedRowProps} />
           ) : activeNav === 'Watch History' ? (
             <>
               <PageHeader title="Watch History" icon="clock" />
@@ -633,8 +751,12 @@ export default function App() {
               <SettingsPage
                 user={currentUser}
                 subscription={subscription}
+                plans={plans}
+                autoplayNextEpisode={autoplayNextEpisode}
                 preferences={preferences}
                 onPreferencesChange={setPreferences}
+                onAutoplayNextEpisodeChange={updateAutoplayNextEpisode}
+                onSubscribe={activateSubscription}
               />
             </>
           ) : null}
@@ -653,7 +775,7 @@ export default function App() {
           onRate={handleRateMedia}
           onRateComplete={() => refreshHomeTrending(activeProfile)}
           onSelectMedia={setSelectedMedia}
-          onPlay={() => { startPlayback(selectedMedia); setSelectedMedia(null) }}
+          onPlay={(target) => { startPlayback(target || selectedMedia); setSelectedMedia(null) }}
         />
       )}
     </div>

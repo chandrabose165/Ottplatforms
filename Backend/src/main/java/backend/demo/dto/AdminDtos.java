@@ -39,12 +39,21 @@ public final class AdminDtos {
         Integer episodeDurationMinutes,
         String seriesStatus,
         String image,
-        Boolean published
+        Boolean published,
+        String country,
+        String ageRating,
+        Boolean kidsFriendly,
+        String contentCategory,
+        String targetAgeGroup,
+        String backdropUrl,
+        String trailerUrl,
+        String thumbnailUrl
     ) {}
 
     public record UpdateContentRequest(
         @Size(max = 100, message = "Title must be at most 100 characters")
         String title,
+        String type,
         String genre,
         @Size(max = 500, message = "Description must be at most 500 characters")
         String description,
@@ -52,7 +61,145 @@ public final class AdminDtos {
         @Max(value = 2100, message = "Year must be <= 2100")
         Integer year,
         String originalLanguage,
+        List<String> languages,
         String rating,
+        String duration,
+        Integer seasons,
+        Integer episodes,
+        String seriesStatus,
+        Boolean published,
+        String country,
+        String ageRating,
+        Boolean kidsFriendly,
+        String contentCategory,
+        String targetAgeGroup,
+        String image,
+        String backdropUrl,
+        String trailerUrl,
+        String thumbnailUrl
+    ) {}
+
+    public record SeasonRequest(
+        @Min(1) Integer seasonNumber,
+        @NotBlank String title,
+        String description,
+        Integer releaseYear,
+        Boolean published
+    ) {}
+
+    public record EpisodeUpdateRequest(
+        Integer episodeNumber,
+        String title,
+        String description,
+        String originalLanguage,
+        Boolean published
+    ) {}
+
+    public record LiveChannelRequest(
+        @NotBlank String name,
+        @NotBlank String category,
+        String language,
+        String viewers,
+        String color,
+        String logoUrl,
+        String streamFormat,
+        String streamUrl,
+        Boolean live,
+        Boolean published
+    ) {}
+
+    public record AdminLiveChannelResponse(
+        Long id,
+        String name,
+        String category,
+        String viewers,
+        String color,
+        boolean live,
+        String language,
+        String logoUrl,
+        String streamFormat,
+        String streamUrl,
+        boolean published,
+        List<CatalogDtos.LiveProgramResponse> programs
+    ) {}
+
+    public record LiveProgramRequest(
+        @NotBlank String title,
+        String description,
+        String category,
+        @NotBlank String startTime,
+        @NotBlank String endTime,
+        Boolean currentProgram
+    ) {}
+
+    public record SportsTournamentRequest(
+        @NotBlank String name,
+        @NotBlank String sport,
+        String season,
+        String country,
+        String description,
+        String logoUrl
+    ) {}
+
+    public record SportsTeamRequest(
+        @NotBlank String name,
+        @NotBlank String shortName,
+        @NotBlank String sport,
+        String country,
+        String logoUrl
+    ) {}
+
+    public record SportsMatchRequest(
+        @NotBlank String title,
+        @NotBlank String sport,
+        String league,
+        String teams,
+        String status,
+        String scheduleTime,
+        String viewers,
+        String venue,
+        String color,
+        String tournamentId,
+        String homeTeamId,
+        String awayTeamId,
+        String scoreSummary,
+        String streamUrl,
+        Boolean published
+    ) {}
+
+    public record AdminSportsMatchResponse(
+        String id,
+        String title,
+        String sport,
+        String league,
+        String teams,
+        String status,
+        String scheduleTime,
+        String viewers,
+        String venue,
+        String color,
+        String tournamentId,
+        String homeTeamId,
+        String awayTeamId,
+        String scoreSummary,
+        String streamUrl,
+        String highlightStatus,
+        String highlightPlaylistUrl,
+        String externalMatchId,
+        String sourceProvider,
+        boolean published
+    ) {}
+
+    public record GameRequest(
+        @NotBlank String title,
+        @NotBlank String category,
+        @NotBlank String description,
+        String players,
+        String image,
+        String accent,
+        String launchUrl,
+        Boolean available,
+        String availabilityStatus,
         Boolean published
     ) {}
 

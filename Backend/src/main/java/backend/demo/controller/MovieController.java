@@ -1,0 +1,134 @@
+package backend.demo.controller;
+
+import backend.demo.config.SecurityUtils;
+import backend.demo.dto.AdminDtos.*;
+import backend.demo.dto.CatalogDtos.*;
+import backend.demo.dto.FeatureDtos.*;
+import backend.demo.service.AdminService;
+import backend.demo.service.CatalogService;
+import jakarta.validation.Valid;
+import java.util.Arrays;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
+
+@RestController
+@RequestMapping("/api/movies")
+public class MovieController {
+
+    private final CatalogService catalogService;
+    private final AdminService adminService;
+
+    public MovieController(CatalogService catalogService, AdminService adminService) {
+        this.catalogService = catalogService;
+        this.adminService = adminService;
+    }
+
+    private static final List<String> MOVIE_GENRES = List.of(
+            "All", "Action", "Romance", "Horror", "Drama", "Sci-fi", "Documentary", "Thriller");
+
+    @GetMapping
+    public ResponseEntity<List<MediaResponse>> getMovies(
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false, defaultValue = "All") String genre,
+            @RequestParam(required = false, defaultValue = "All") String language,
+            @RequestParam(required = false) Integer year,
+            @RequestParam(required = false, defaultValue = "Person") String profileId) {
+        return ResponseEntity.ok(catalogService.getMovies(q, genre, language, year, SecurityUtils.optionalUserId(), profileId));
+    }
+
+    @GetMapping("/genres")
+    public ResponseEntity<List<String>> getMovieGenres() {
+        return ResponseEntity.ok(MOVIE_GENRES);
+    }
+
+    @GetMapping("/genre/{genre}")
+    public ResponseEntity<List<MediaResponse>> getMoviesByGenre(
+            @PathVariable String genre,
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false, defaultValue = "All") String language,
+            @RequestParam(required = false) Integer year,
+            @RequestParam(required = false, defaultValue = "Person") String profileId) {
+        return ResponseEntity.ok(catalogService.getMovies(q, genre, language, year, SecurityUtils.optionalUserId(), profileId));
+    }
+
+    @GetMapping("/{id}")
+    public ResponseEntity<MediaResponse> getMovieById(
+            @PathVariable String id,
+            @RequestParam(required = false, defaultValue = "Person") String profileId) {
+        return ResponseEntity.ok(catalogService.getMediaById(id, SecurityUtils.optionalUserId(), profileId));
+    }
+
+    @GetMapping("/{id}/details")
+    public ResponseEntity<MediaDetailsResponse> getMovieDetails(
+            @PathVariable String id,
+            @RequestParam(required = false, defaultValue = "Person") String profileId) {
+        return ResponseEntity.ok(catalogService.getMediaDetails(id, SecurityUtils.optionalUserId(), profileId));
+    }
+
+    @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<MediaAssetsResponse> uploadMovie(
+            @RequestParam("title") String title,
+            @RequestParam(value = "genre", required = false, defaultValue = "Action") String genre,
+            @RequestParam(value = "description", required = false, defaultValue = "") String description,
+            @RequestParam(value = "year", required = false) Integer year,
+            @RequestParam(value = "originalLanguage", required = false, defaultValue = "Telugu") String originalLanguage,
+            @RequestParam(value = "languages", required = false) String languagesCsv,
+            @RequestParam(value = "rating", required = false, defaultValue = "7.5") String rating,
+            @RequestParam(value = "durationMinutes", required = false) Integer durationMinutes,
+            @RequestParam(value = "imageUrl", required = false) String imageUrl,
+            @RequestParam(value = "posterFile", required = false) MultipartFile posterFile,
+            @RequestParam(value = "backdropFile", required = false) MultipartFile backdropFile,
+            @RequestParam(value = "trailerFile", required = false) MultipartFile trailerFile,
+            @RequestParam(value = "videoFile", required = false) MultipartFile videoFile,
+            @RequestParam(value = "published", required = false, defaultValue = "true") Boolean published,
+            @RequestParam(value = "country", required = false) String country,
+            @RequestParam(value = "ageRating", required = false) String ageRating,
+            @RequestParam(value = "kidsFriendly", required = false) Boolean kidsFriendly,
+            @RequestParam(value = "contentCategory", required = false) String contentCategory,
+            @RequestParam(value = "targetAgeGroup", required = false) String targetAgeGroup) {
+        List<String> langs = (languagesCsv != null && !languagesCsv.isBlank())
+                ? Arrays.stream(languagesCsv.split(",")).map(String::trim).filter(s -> !s.isEmpty()).toList()
+                : List.of(originalLanguage);
+        return ResponseEntity.status(HttpStatus.CREATED).body(adminService.uploadContentWithVideo(
+                title, "Movie", genre, description, year, originalLanguage, langs, rating,
+                durationMinutes, null, null, null, null,
+                imageUrl, posterFile, videoFile, published, country, ageRating,
+                kidsFriendly, contentCategory, targetAgeGroup, backdropFile, trailerFile));
+    }
+
+    @PutMapping("/{id}")
+    public ResponseEntity<MediaAssetsResponse> updateMovie(
+            @PathVariable String id,
+            @Valid @RequestBody UpdateContentRequest request) {
+        return ResponseEntity.ok(adminService.updateContentMetadata(id, request));
+    }
+
+    @PatchMapping("/{id}/publish")
+    public ResponseEntity<MediaResponse> toggleMoviePublish(@PathVariable String id) {
+        return ResponseEntity.ok(adminService.togglePublish(id));
+    }
+
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> deleteMovie(@PathVariable String id) {
+        adminService.deleteContent(id);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping(value = "/{id}/backdrop", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<MediaAssetsResponse> uploadMovieBackdrop(
+            @PathVariable String id,
+            @RequestParam("file") MultipartFile backdropFile) {
+        return ResponseEntity.ok(adminService.uploadBackdropForContent(id, backdropFile));
+    }
+
+    @PostMapping(value = "/{id}/trailer", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<MediaAssetsResponse> uploadMovieTrailer(
+            @PathVariable String id,
+            @RequestParam("file") MultipartFile trailerFile) {
+        return ResponseEntity.ok(adminService.uploadTrailerForContent(id, trailerFile));
+    }
+}

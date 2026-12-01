@@ -59,7 +59,7 @@ function parseWebVttCues(vttText) {
   return cues
 }
 
-function VideoPlayer({ media, profileId = 'Person', plans = defaultPlans, hasSubscription, onSubscribe, onProgressUpdate, onClose }) {
+function VideoPlayer({ media, profileId = 'Person', plans = defaultPlans, hasSubscription, autoplayNextEpisode = true, onSubscribe, onProgressUpdate, onPlayNextEpisode, onClose }) {
   const [playing, setPlaying] = useState(true)
   const [muted, setMuted] = useState(false)
   const [buffering, setBuffering] = useState(false)
@@ -75,6 +75,9 @@ function VideoPlayer({ media, profileId = 'Person', plans = defaultPlans, hasSub
   const [subs, setSubs] = useState('Off')
   const [loadedSubCues, setLoadedSubCues] = useState([])
   const [streamInfo, setStreamInfo] = useState(null)
+  const [nextEpCountdown, setNextEpCountdown] = useState(null)
+  const [showNextEpisodePrompt, setShowNextEpisodePrompt] = useState(false)
+  const [connectionStatus, setConnectionStatus] = useState('')
   const [showControls, setShowControls] = useState(true)
   const [checkoutStep, setCheckoutStep] = useState(null)
   const [selectedPlan, setSelectedPlan] = useState(null)
@@ -88,9 +91,13 @@ function VideoPlayer({ media, profileId = 'Person', plans = defaultPlans, hasSub
   const lastSyncRef = useRef(-1)
 
   const mediaId = media?.id
-  const hlsActive = Boolean(streamInfo?.hlsAvailable && streamInfo?.masterPlaylistUrl)
+  const episodeId = media?.episodeId || null
+  const directStreamUrl = media?.liveStreamUrl || null
+  const hlsActive = Boolean((streamInfo?.hlsAvailable && streamInfo?.masterPlaylistUrl) || directStreamUrl)
+  const effectiveSourceUrl = directStreamUrl || streamInfo?.masterPlaylistUrl || null
+  const isLiveOrSports = Boolean(media?.liveChannelId || media?.sportsEventId || media?.type === 'Live TV' || media?.isTrailer)
   const durationSeconds = getDurationSeconds(media.duration, videoDuration)
-  const previewExpired = !hasSubscription && elapsedSeconds >= 60
+  const previewExpired = !isLiveOrSports && !hasSubscription && elapsedSeconds >= 60
   const playbackProgress = hasSubscription
     ? Math.min((elapsedSeconds / durationSeconds) * 100, 100)
     : Math.min((elapsedSeconds / Math.min(durationSeconds, 60)) * 100, 100)
@@ -104,27 +111,36 @@ function VideoPlayer({ media, profileId = 'Person', plans = defaultPlans, hasSub
   }, [durationSeconds, hasSubscription])
 
   const persistProgress = useCallback((seconds) => {
+    if (isLiveOrSports) return
     const sec = Math.floor(seconds || 0)
     if (sec <= 0 || !mediaId) return
     const pct = computePercent(sec)
-    onProgressUpdate?.(mediaId, pct, sec)
+    onProgressUpdate?.(episodeId ? `ep-${episodeId}` : mediaId, pct, sec)
     if (getAuthToken()) {
-      cineflickApi.updatePlaybackProgress(mediaId, {
+      const payload = {
         profileId,
         elapsedSeconds: sec,
         progress: pct,
         quality,
         audio,
         subs,
-      }).catch(() => {})
+      }
+      if (episodeId) {
+        cineflickApi.updateEpisodeProgress(episodeId, payload).catch(() => {})
+      } else {
+        cineflickApi.updatePlaybackProgress(mediaId, payload).catch(() => {})
+      }
     }
-  }, [audio, computePercent, mediaId, onProgressUpdate, profileId, quality, subs])
+  }, [audio, computePercent, episodeId, isLiveOrSports, mediaId, onProgressUpdate, profileId, quality, subs])
 
   // Load track metadata & resume state from backend
   useEffect(() => {
-    if (!media?.id) return undefined
+    if (!media?.id || directStreamUrl) return undefined
     let cancelled = false
-    cineflickApi.getPlaybackStream(media.id, { profileId })
+    const loader = episodeId
+      ? cineflickApi.getEpisodeStream(episodeId, profileId)
+      : cineflickApi.getPlaybackStream(media.id, { profileId })
+    loader
       .then((res) => {
         if (cancelled || !res) return
         setStreamInfo(res)
@@ -139,9 +155,13 @@ function VideoPlayer({ media, profileId = 'Person', plans = defaultPlans, hasSub
           })
         }
       })
-      .catch(() => {})
+      .catch((err) => {
+        if (!cancelled && err?.message) {
+          setPlaybackError(err.message)
+        }
+      })
     return () => { cancelled = true }
-  }, [media?.id, profileId])
+  }, [directStreamUrl, episodeId, media?.id, profileId])
 
   // Load real WebVTT cues when a subtitle track is chosen
   useEffect(() => {
@@ -195,19 +215,20 @@ function VideoPlayer({ media, profileId = 'Person', plans = defaultPlans, hasSub
     }
   }, [streamInfo?.audioTracks])
 
-  // Mount HLS.js adaptive streaming player when HLS master playlist is available
+  // Mount HLS.js / progressive stream player when stream URL is available
   useEffect(() => {
-    if (!hlsActive || !videoRef.current || !streamInfo?.masterPlaylistUrl) return undefined
+    if (!hlsActive || !videoRef.current || !effectiveSourceUrl) return undefined
     const video = videoRef.current
     const startAt = resumeRef.current || 0
+    const isHlsPlaylist = effectiveSourceUrl.includes('.m3u8') || !directStreamUrl
 
-    if (Hls.isSupported()) {
+    if (isHlsPlaylist && Hls.isSupported()) {
       const hls = new Hls({
         enableWorker: true,
         startPosition: startAt > 0 ? startAt : -1,
-        xhrSetup: (xhr) => {
+        xhrSetup: (xhr, url) => {
           const token = getAuthToken()
-          if (token) {
+          if (token && (url.startsWith('/api') || url.includes(window.location.host))) {
             xhr.setRequestHeader('Authorization', `Bearer ${token}`)
           }
         },
@@ -254,7 +275,7 @@ function VideoPlayer({ media, profileId = 'Person', plans = defaultPlans, hasSub
         }
       })
 
-      hls.loadSource(streamInfo.masterPlaylistUrl)
+      hls.loadSource(effectiveSourceUrl)
       hls.attachMedia(video)
 
       return () => {
@@ -263,21 +284,39 @@ function VideoPlayer({ media, profileId = 'Person', plans = defaultPlans, hasSub
       }
     }
 
-    // Native HLS fallback (Safari)
-    if (video.canPlayType('application/vnd.apple.mpegurl')) {
-      video.src = streamInfo.masterPlaylistUrl
-      const onLoaded = () => {
-        if (startAt > 0) video.currentTime = startAt
-        if (playing && !previewExpired) video.play().catch(() => {})
-      }
-      video.addEventListener('loadedmetadata', onLoaded)
-      return () => video.removeEventListener('loadedmetadata', onLoaded)
+    // Direct MP4 / Native Safari HLS playback
+    video.src = effectiveSourceUrl
+    const onLoaded = () => {
+      setBuffering(false)
+      setPlaybackError('')
+      if (startAt > 0) video.currentTime = startAt
+      if (playing && !previewExpired) video.play().catch(() => {})
     }
-
-    return undefined
-    // Deliberately keyed on stream source & retry nonce so changing quality/audio/subs doesn't reload HLS
+    const onError = () => {
+      setBuffering(false)
+      setPlaybackError('Unable to load video stream source.')
+    }
+    video.addEventListener('loadedmetadata', onLoaded)
+    video.addEventListener('error', onError)
+    return () => {
+      video.removeEventListener('loadedmetadata', onLoaded)
+      video.removeEventListener('error', onError)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hlsActive, hlsRetryNonce, streamInfo?.masterPlaylistUrl])
+  }, [hlsActive, hlsRetryNonce, effectiveSourceUrl])
+
+  // Auto-play next episode countdown
+  useEffect(() => {
+    if (nextEpCountdown === null) return undefined
+    if (nextEpCountdown <= 0) {
+      if (autoplayNextEpisode && streamInfo?.nextEpisodeId && onPlayNextEpisode) {
+        onPlayNextEpisode(streamInfo)
+      }
+      return undefined
+    }
+    const t = setTimeout(() => setNextEpCountdown((c) => (c !== null ? c - 1 : null)), 1000)
+    return () => clearTimeout(t)
+  }, [autoplayNextEpisode, nextEpCountdown, onPlayNextEpisode, streamInfo])
 
   // Sync play/pause & mute to HTMLVideoElement
   useEffect(() => {
@@ -291,20 +330,7 @@ function VideoPlayer({ media, profileId = 'Person', plans = defaultPlans, hasSub
     }
   }, [hlsActive, muted, playing, previewExpired])
 
-  // Fallback timer for non-HLS demo titles
-  useEffect(() => {
-    if (hlsActive || !playing || previewExpired) return undefined
-    const timeout = setTimeout(() => {
-      const nextSecond = elapsedSeconds + 1
-      setElapsedSeconds(nextSecond)
-      resumeRef.current = nextSecond
-      if (!hasSubscription && nextSecond >= 60) {
-        setPlaying(false)
-        setCheckoutStep((step) => step || 'prompt')
-      }
-    }, 1000)
-    return () => clearTimeout(timeout)
-  }, [elapsedSeconds, hasSubscription, hlsActive, playing, previewExpired])
+  const missingVideoStream = !hlsActive && Boolean(streamInfo && !streamInfo.hlsAvailable)
 
   // Track fullscreen changes
   useEffect(() => {
@@ -343,12 +369,23 @@ function VideoPlayer({ media, profileId = 'Person', plans = defaultPlans, hasSub
 
     if (!media?.id) return
     try {
-      await cineflickApi.updatePlaybackTracks(media.id, {
-        profileId,
-        quality: nextQuality,
-        audio: nextAudio,
-        subs: nextSubs,
-      })
+      if (episodeId) {
+        await cineflickApi.updateEpisodeProgress(episodeId, {
+          profileId,
+          elapsedSeconds: Math.floor(elapsedSeconds || 0),
+          progress: durationSeconds > 0 ? Math.min(Math.round((elapsedSeconds / durationSeconds) * 100), 100) : 0,
+          quality: nextQuality,
+          audio: nextAudio,
+          subs: nextSubs,
+        })
+      } else {
+        await cineflickApi.updatePlaybackTracks(media.id, {
+          profileId,
+          quality: nextQuality,
+          audio: nextAudio,
+          subs: nextSubs,
+        })
+      }
     } catch {
       // Keep local selection when offline
     }
@@ -412,13 +449,13 @@ function VideoPlayer({ media, profileId = 'Person', plans = defaultPlans, hasSub
 
   const qualityOptions = streamInfo?.availableQualities?.length
     ? streamInfo.availableQualities
-    : ['480p', '720p', '1080p', '4K']
+    : ['Auto']
   const audioOptions = streamInfo?.availableAudioLanguages?.length
     ? streamInfo.availableAudioLanguages
-    : (media.languages?.length ? media.languages : ['English'])
+    : (media.languages?.length ? media.languages : ['Original'])
   const subtitleOptions = streamInfo?.availableSubtitles?.length
     ? streamInfo.availableSubtitles
-    : Array.from(new Set(['Off', 'English', 'Hindi', 'Telugu', ...audioOptions]))
+    : ['Off']
 
   const cuePool = loadedSubCues.length > 0 ? loadedSubCues : (streamInfo?.subtitleInfo?.cues || [])
   const activeCue = subs !== 'Off'
@@ -450,6 +487,13 @@ function VideoPlayer({ media, profileId = 'Person', plans = defaultPlans, hasSub
           <video
             className="h-full w-full bg-black object-contain"
             onCanPlay={() => setBuffering(false)}
+            onEnded={() => {
+              persistProgress(durationSeconds)
+              if (streamInfo?.nextEpisodeId && onPlayNextEpisode) {
+                setShowNextEpisodePrompt(true)
+                if (autoplayNextEpisode) setNextEpCountdown(5)
+              }
+            }}
             onLoadedMetadata={(e) => {
               if (Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
                 setVideoDuration(Math.round(e.currentTarget.duration))
@@ -459,7 +503,7 @@ function VideoPlayer({ media, profileId = 'Person', plans = defaultPlans, hasSub
               const sec = Math.floor(e.currentTarget.currentTime)
               setElapsedSeconds(sec)
               resumeRef.current = sec
-              if (!hasSubscription && sec >= 60) {
+              if (!isLiveOrSports && !hasSubscription && sec >= 60) {
                 e.currentTarget.pause()
                 setPlaying(false)
                 setCheckoutStep((step) => step || 'prompt')
@@ -485,9 +529,11 @@ function VideoPlayer({ media, profileId = 'Person', plans = defaultPlans, hasSub
           </div>
         )}
 
-        {playbackError && (
+        {(playbackError || missingVideoStream) && (
           <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-black/80 p-6 text-center">
-            <p className="text-sm font-semibold text-red-300">{playbackError}</p>
+            <p className="text-sm font-semibold text-red-300">
+              {playbackError || `Video stream not available yet (status: ${streamInfo?.processingStatus || 'Not uploaded'}).`}
+            </p>
             <button
               className="rounded-lg bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-500"
               onClick={() => {
@@ -532,7 +578,21 @@ function VideoPlayer({ media, profileId = 'Person', plans = defaultPlans, hasSub
             </p>
           </div>
           <div className="flex items-center gap-3">
-            <button aria-label="Connection status" className="text-white/70 hover:text-white" type="button">
+            {connectionStatus && (
+              <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[10px] font-semibold text-green-300">
+                {connectionStatus}
+              </span>
+            )}
+            <button
+              aria-label="Connection status"
+              className="text-white/70 hover:text-white"
+              onClick={() => {
+                cineflickApi.health()
+                  .then((res) => setConnectionStatus(res?.status ? `API ${res.status}` : 'Connected'))
+                  .catch(() => setConnectionStatus('Offline'))
+              }}
+              type="button"
+            >
               <Icon name="wifi" className="h-4 w-4" />
             </button>
             <button
@@ -706,6 +766,42 @@ function VideoPlayer({ media, profileId = 'Person', plans = defaultPlans, hasSub
             </button>
           </div>
         </div>
+
+        {(showNextEpisodePrompt || nextEpCountdown !== null) && streamInfo?.nextEpisodeId && (
+          <div className="absolute bottom-24 right-6 z-30 w-80 rounded-2xl border border-white/15 bg-[#121218]/95 p-4 shadow-2xl backdrop-blur">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-blue-400">
+              {autoplayNextEpisode && nextEpCountdown !== null
+                ? `Up Next in ${nextEpCountdown}s`
+                : 'Next episode ready to play'}
+            </p>
+            <p className="mt-1 text-sm font-bold text-white">
+              S{streamInfo.nextSeasonNumber}:E{streamInfo.nextEpisodeNumber} · {streamInfo.nextEpisodeTitle}
+            </p>
+            <div className="mt-3 flex gap-2">
+              <button
+                className="flex-1 rounded-lg bg-red-600 py-2 text-xs font-bold text-white hover:bg-red-500"
+                onClick={() => {
+                  setNextEpCountdown(null)
+                  setShowNextEpisodePrompt(false)
+                  onPlayNextEpisode(streamInfo)
+                }}
+                type="button"
+              >
+                Play Next Now
+              </button>
+              <button
+                className="rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-slate-300 hover:text-white"
+                onClick={() => {
+                  setNextEpCountdown(null)
+                  setShowNextEpisodePrompt(false)
+                }}
+                type="button"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
 
         {checkoutStep && (
           <div

@@ -1,53 +1,49 @@
-import { useEffect, useState } from 'react'
-import { cineflickApi, getAuthToken, setAuthToken } from '../api/cineflickApi.js'
+import { useState } from 'react'
+import { cineflickApi } from '../api/cineflickApi.js'
 import AdminPanel from '../components/AdminPanel.jsx'
 import Icon from '../components/Icon.jsx'
 
-function AdminPage({ onBack }) {
-  const [checking, setChecking] = useState(() => Boolean(getAuthToken()))
-  const [adminUser, setAdminUser] = useState(null)
+const demoCredentials = {
+  email: 'cineflix@gmail.com',
+  password: 'cineflick123',
+}
+
+function AdminPage({ isAdmin, user, checkingSession, onAdminLogin, onLogout, onBack }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [error, setError] = useState('')
-  const [submitting, setSubmitting] = useState(false)
+  const [loginError, setLoginError] = useState('')
+  const [loginLoading, setLoginLoading] = useState(false)
+  const [copyStatus, setCopyStatus] = useState('')
 
-  useEffect(() => {
-    const token = getAuthToken()
-    if (!token) {
-      return undefined
+  async function copyDemoCredential(label, value) {
+    if (!navigator.clipboard?.writeText) {
+      setCopyStatus('Clipboard access is unavailable in this browser.')
+      return
     }
-    let cancelled = false
-    cineflickApi.me()
-      .then((res) => {
-        if (cancelled) return
-        if (res?.user?.role?.toUpperCase() === 'ADMIN') {
-          setAdminUser(res.user)
-        }
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (!cancelled) setChecking(false)
-      })
-    return () => { cancelled = true }
-  }, [])
 
-  async function handleAdminLogin(e) {
-    e.preventDefault()
-    setError('')
-    setSubmitting(true)
     try {
-      const res = await cineflickApi.login({ email: email.trim(), password })
-      if (!res?.user || res.user.role?.toUpperCase() !== 'ADMIN') {
-        setError('This account does not have Administrator permissions.')
-        setSubmitting(false)
+      await navigator.clipboard.writeText(value)
+      setCopyStatus(`${label} copied.`)
+    } catch (error) {
+      setCopyStatus(`Could not copy ${label.toLowerCase()}: ${error?.message || 'clipboard access denied.'}`)
+    }
+  }
+
+  async function handleLogin(event) {
+    event.preventDefault()
+    setLoginError('')
+    setLoginLoading(true)
+    try {
+      const authSession = await cineflickApi.login({ email: email.trim(), password })
+      if (authSession?.user?.role?.toUpperCase() !== 'ADMIN') {
+        setLoginError('This account does not have administrator access.')
         return
       }
-      setAuthToken(res.token)
-      setAdminUser(res.user)
-    } catch (err) {
-      setError(err?.message || 'Invalid credentials')
+      onAdminLogin(authSession)
+    } catch (error) {
+      setLoginError(error?.message || 'Unable to sign in. Check your email and password.')
     } finally {
-      setSubmitting(false)
+      setLoginLoading(false)
     }
   }
 
@@ -62,71 +58,120 @@ function AdminPage({ onBack }) {
           <Icon name="chevronLeft" className="h-4 w-4" />
           Back to Cineflick
         </button>
-        {adminUser && (
-          <span className="text-xs text-slate-400">
-            Signed in as <strong className="text-white">{adminUser.email}</strong>
-          </span>
+        {isAdmin && (
+          <div className="flex items-center gap-3">
+            <span className="hidden text-xs text-slate-400 sm:inline">{user?.email}</span>
+            <button
+              className="rounded-lg border border-white/10 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:border-white/25 hover:text-white"
+              onClick={onLogout}
+              type="button"
+            >
+              Sign out
+            </button>
+          </div>
         )}
       </header>
-      <main className="mx-auto max-w-[1400px] pt-8 sm:pt-12">
-        <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-red-400">
-          Administration
-        </p>
-        <h1 className="mb-6 mt-2 text-3xl font-black tracking-tight sm:text-4xl">
-          Management workspace
-        </h1>
-
-        {checking ? (
-          <div className="rounded-2xl border border-white/[0.08] bg-midnight-900 p-8 text-center text-sm text-slate-400">
-            Verifying administrator session...
-          </div>
-        ) : adminUser ? (
-          <AdminPanel />
-        ) : (
-          <div className="mx-auto max-w-md rounded-2xl border border-white/[0.08] bg-midnight-900 p-6 shadow-2xl sm:p-8">
-            <h2 className="text-lg font-bold text-white">Administrator Sign In</h2>
-            <p className="mt-1 text-xs text-slate-400">
-              Only admin accounts can upload movies, manage audio/subtitle tracks, or modify content.
-            </p>
-            {error && (
-              <p className="mt-4 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
-                {error}
+      {isAdmin ? (
+        <main className="mx-auto max-w-[1400px] pt-8 sm:pt-12">
+          <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-red-400">
+            Administration
+          </p>
+          <h1 className="mb-6 mt-2 text-3xl font-black tracking-tight sm:text-4xl">
+            Management workspace
+          </h1>
+          <AdminPanel currentUserId={user?.id} />
+        </main>
+      ) : checkingSession ? (
+        <main className="mx-auto max-w-md pt-24 text-center">
+          <p className="text-sm text-slate-400">Checking saved administrator session...</p>
+        </main>
+      ) : (
+        <main className="mx-auto max-w-md pt-12 sm:pt-20">
+          <p className="text-center text-[10px] font-bold uppercase tracking-[0.25em] text-red-400">
+            Restricted access
+          </p>
+          <h1 className="mt-2 text-center text-3xl font-black tracking-tight">
+            Administrator sign in
+          </h1>
+          <p className="mt-2 text-center text-xs text-slate-500">
+            Sign in with an administrator account to open the management workspace.
+          </p>
+          <form
+            className="mt-8 space-y-4 rounded-2xl border border-white/[0.08] bg-midnight-900 p-6"
+            onSubmit={handleLogin}
+          >
+            <label className="grid gap-2 text-xs font-semibold text-slate-400">
+              Email address
+              <input
+                autoComplete="username"
+                className="h-11 rounded-xl border border-white/10 bg-white/[0.04] px-3 text-sm text-white outline-none focus:border-red-500/60"
+                onChange={(event) => setEmail(event.target.value)}
+                required
+                type="email"
+                value={email}
+              />
+            </label>
+            <label className="grid gap-2 text-xs font-semibold text-slate-400">
+              Password
+              <input
+                autoComplete="current-password"
+                className="h-11 rounded-xl border border-white/10 bg-white/[0.04] px-3 text-sm text-white outline-none focus:border-red-500/60"
+                onChange={(event) => setPassword(event.target.value)}
+                required
+                type="password"
+                value={password}
+              />
+            </label>
+            {loginError && (
+              <p className="rounded-xl border border-red-500/20 bg-red-500/[0.08] p-3 text-xs text-red-200" role="alert">
+                {loginError}
               </p>
             )}
-            <form className="mt-5 space-y-4" onSubmit={handleAdminLogin}>
-              <label className="grid gap-1.5 text-xs font-semibold text-slate-300">
-                Admin email
-                <input
-                  className="h-11 rounded-xl border border-white/10 bg-white/[0.04] px-3 text-sm text-white outline-none focus:border-red-500/60"
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="admin@example.com"
-                  required
-                  type="email"
-                  value={email}
-                />
-              </label>
-              <label className="grid gap-1.5 text-xs font-semibold text-slate-300">
-                Password
-                <input
-                  className="h-11 rounded-xl border border-white/10 bg-white/[0.04] px-3 text-sm text-white outline-none focus:border-red-500/60"
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter admin password"
-                  required
-                  type="password"
-                  value={password}
-                />
-              </label>
-              <button
-                className="w-full rounded-xl bg-red-600 py-3 text-sm font-bold text-white transition hover:bg-red-500 disabled:opacity-60"
-                disabled={submitting}
-                type="submit"
+            <button
+              className="h-11 w-full rounded-xl bg-red-600 text-sm font-bold text-white transition hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-60"
+              disabled={loginLoading}
+              type="submit"
+            >
+              {loginLoading ? 'Signing in...' : 'Sign in to admin'}
+            </button>
+          </form>
+          <section className="mt-4 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5">
+            <h2 className="text-sm font-bold text-white">Demo credentials</h2>
+            <p className="mt-1 text-[11px] text-slate-400">
+              Sample values only; these are not valid sign-in credentials.
+            </p>
+            <div className="mt-4 space-y-3">
+              {[
+                ['Email', demoCredentials.email],
+                ['Password', demoCredentials.password],
+              ].map(([label, value]) => (
+                <div className="flex items-center gap-3" key={label}>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[10px] font-semibold text-slate-500">{label}</p>
+                    <p className="mt-1 break-all font-mono text-xs text-slate-200">{value}</p>
+                  </div>
+                  <button
+                    aria-label={`Copy demo ${label.toLowerCase()}`}
+                    className="rounded-lg border border-white/10 px-3 py-2 text-[10px] font-semibold text-slate-300 transition hover:border-white/25 hover:text-white"
+                    onClick={() => copyDemoCredential(label, value)}
+                    type="button"
+                  >
+                    Copy
+                  </button>
+                </div>
+              ))}
+            </div>
+            {copyStatus && (
+              <p
+                className="mt-3 text-[10px] text-slate-400"
+                role={copyStatus.startsWith('Could not') || copyStatus.startsWith('Clipboard') ? 'alert' : 'status'}
               >
-                {submitting ? 'Signing in...' : 'Sign in to Admin Workspace'}
-              </button>
-            </form>
-          </div>
-        )}
-      </main>
+                {copyStatus}
+              </p>
+            )}
+          </section>
+        </main>
+      )}
     </div>
   )
 }

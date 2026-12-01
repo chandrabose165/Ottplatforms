@@ -1,22 +1,24 @@
 import { useEffect, useState } from 'react'
 import { cineflickApi } from '../api/cineflickApi.js'
 import Icon from './Icon.jsx'
-import { gameCatalog as defaultGameCatalog } from '../data/games.js'
-
 const categories = ['All games', 'Action', 'Adventure', 'Puzzle', 'Racing', 'Strategy']
 
 function GamesSection({ search }) {
-  const [games, setGames] = useState(defaultGameCatalog)
+  const [games, setGames] = useState([])
   const [activeCategory, setActiveCategory] = useState('All games')
   const [selectedGame, setSelectedGame] = useState(null)
   const [launchStatus, setLaunchStatus] = useState('')
 
   async function launchSelectedGame(game) {
+    setLaunchStatus('')
     try {
       const res = await cineflickApi.launchGame(game.id)
-      setLaunchStatus(`${res.title} ${res.status} (${res.sessionId})`)
-    } catch {
-      setLaunchStatus(`${game.title} ready to play`)
+      setLaunchStatus(`${res.title} · ${res.status} (${res.sessionId})`)
+      if (res.launchUrl) {
+        window.open(res.launchUrl, '_blank', 'noopener,noreferrer')
+      }
+    } catch (err) {
+      setLaunchStatus(err?.message || `${game.title} is currently unavailable`)
     }
   }
 
@@ -24,7 +26,7 @@ function GamesSection({ search }) {
     let cancelled = false
     cineflickApi.getGames()
       .then((res) => {
-        if (!cancelled && Array.isArray(res) && res.length > 0) setGames(res)
+        if (!cancelled && Array.isArray(res)) setGames(res)
       })
       .catch(() => {})
     return () => { cancelled = true }
@@ -171,7 +173,7 @@ function GamesSection({ search }) {
         </div>
       ) : (
         <div className="grid min-h-40 place-items-center rounded-2xl border border-dashed border-white/10 text-center text-sm text-slate-500">
-          No games found. Try a different search or category.
+          {games.length === 0 ? 'No games available yet.' : 'No games match your search or category.'}
         </div>
       )}
 

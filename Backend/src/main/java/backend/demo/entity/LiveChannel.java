@@ -24,6 +24,21 @@ public class LiveChannel {
     @Column(nullable = false)
     private boolean live = true;
 
+    @Column(length = 40)
+    private String language = "English";
+
+    @Column(length = 500)
+    private String logoUrl;
+
+    @Column(length = 20)
+    private String streamFormat = "HLS";
+
+    @Column(length = 800)
+    private String streamUrl;
+
+    @Column(nullable = false, columnDefinition = "boolean default true")
+    private boolean published = true;
+
     public Long getId() {
         return id;
     }
@@ -70,5 +85,45 @@ public class LiveChannel {
 
     public void setLive(boolean live) {
         this.live = live;
+    }
+
+    public String getLanguage() {
+        return language;
+    }
+
+    public void setLanguage(String language) {
+        this.language = language;
+    }
+
+    public String getLogoUrl() {
+        return logoUrl;
+    }
+
+    public void setLogoUrl(String logoUrl) {
+        this.logoUrl = logoUrl;
+    }
+
+    public String getStreamFormat() {
+        return streamFormat;
+    }
+
+    public void setStreamFormat(String streamFormat) {
+        this.streamFormat = streamFormat;
+    }
+
+    public String getStreamUrl() {
+        return streamUrl;
+    }
+
+    public void setStreamUrl(String streamUrl) {
+        this.streamUrl = streamUrl;
+    }
+
+    public boolean isPublished() {
+        return published;
+    }
+
+    public void setPublished(boolean published) {
+        this.published = published;
     }
 }

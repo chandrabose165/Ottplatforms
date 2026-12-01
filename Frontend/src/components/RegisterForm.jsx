@@ -27,11 +27,12 @@ function InputField({ label, name, type = 'text', placeholder, value, onChange, 
         {isPassword && (
           <button
             type="button"
-            tabIndex={-1}
             onClick={() => setShow((v) => !v)}
-            className="text-slate-600 transition hover:text-slate-300"
+            aria-label={show ? 'Hide password' : 'Show password'}
+            aria-pressed={show}
+            className="text-slate-600 transition hover:text-slate-300 focus-visible:text-white"
           >
-            <Icon name={show ? 'close' : 'info'} className="h-4 w-4" />
+            <Icon name={show ? 'eyeOff' : 'eye'} className="h-4 w-4" />
           </button>
         )}
       </div>

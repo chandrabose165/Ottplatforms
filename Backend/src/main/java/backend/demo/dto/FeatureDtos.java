@@ -88,6 +88,7 @@ public final class FeatureDtos {
     public record UpdateParentalControlRequest(
         Boolean pinEnabled,
         String pinCode,
+        String currentPin,
         String maxAgeRating,
         Boolean kidsModeLocked,
         List<String> restrictedGenres
@@ -143,7 +144,8 @@ public final class FeatureDtos {
         String title,
         String duration,
         String type,
-        String thumbnail
+        String thumbnail,
+        String trailerUrl
     ) {}
 
     public record MediaDetailsResponse(
@@ -166,7 +168,18 @@ public final class FeatureDtos {
         String scheduleTime,
         String viewers,
         String venue,
-        String color
+        String color,
+        String tournamentId,
+        String homeTeamId,
+        String awayTeamId,
+        String scoreSummary,
+        boolean highlightAvailable,
+        String highlightStatus,
+        String highlightPlaylistUrl,
+        boolean hasLiveStream,
+        String externalMatchId,
+        String sourceProvider,
+        boolean published
     ) {}
 
     public record LiveChannelWatchResponse(
@@ -177,7 +190,13 @@ public final class FeatureDtos {
         String color,
         boolean live,
         String status,
-        String streamQuality
+        String streamQuality,
+        String language,
+        String logoUrl,
+        String streamFormat,
+        String streamUrl,
+        CatalogDtos.LiveProgramResponse currentProgram,
+        List<CatalogDtos.LiveProgramResponse> upcomingPrograms
     ) {}
 
     public record GameLaunchResponse(
@@ -186,6 +205,9 @@ public final class FeatureDtos {
         String category,
         String players,
         String status,
-        String sessionId
+        String sessionId,
+        String launchUrl,
+        boolean available,
+        String availabilityStatus
     ) {}
 }

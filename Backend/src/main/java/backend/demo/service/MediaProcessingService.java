@@ -1,12 +1,16 @@
 package backend.demo.service;
 
 import backend.demo.entity.AudioTrack;
+import backend.demo.entity.Episode;
 import backend.demo.entity.MediaItem;
+import backend.demo.entity.SportsEvent;
 import backend.demo.entity.SubtitleTrack;
 import backend.demo.entity.VideoQuality;
 import backend.demo.exception.ApiException;
 import backend.demo.repository.AudioTrackRepository;
+import backend.demo.repository.EpisodeRepository;
 import backend.demo.repository.MediaItemRepository;
+import backend.demo.repository.SportsEventRepository;
 import backend.demo.repository.SubtitleTrackRepository;
 import backend.demo.repository.VideoQualityRepository;
 import backend.demo.service.FfmpegMediaService.*;
@@ -27,22 +31,33 @@ import org.springframework.web.multipart.MultipartFile;
 @Service
 public class MediaProcessingService {
 
+    @FunctionalInterface
+    private interface StatusUpdater {
+        void update(String status, int progress, String error);
+    }
+
     private final MediaItemRepository mediaRepo;
+    private final EpisodeRepository episodeRepo;
+    private final SportsEventRepository sportsRepo;
     private final VideoQualityRepository qualityRepo;
     private final AudioTrackRepository audioRepo;
     private final SubtitleTrackRepository subtitleRepo;
     private final MediaStorageService storageService;
     private final FfmpegMediaService ffmpegService;
-    private final ConcurrentHashMap<String, ReentrantLock> mediaLocks = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, ReentrantLock> assetLocks = new ConcurrentHashMap<>();
 
     public MediaProcessingService(
             MediaItemRepository mediaRepo,
+            EpisodeRepository episodeRepo,
+            SportsEventRepository sportsRepo,
             VideoQualityRepository qualityRepo,
             AudioTrackRepository audioRepo,
             SubtitleTrackRepository subtitleRepo,
             MediaStorageService storageService,
             FfmpegMediaService ffmpegService) {
         this.mediaRepo = mediaRepo;
+        this.episodeRepo = episodeRepo;
+        this.sportsRepo = sportsRepo;
         this.qualityRepo = qualityRepo;
         this.audioRepo = audioRepo;
         this.subtitleRepo = subtitleRepo;
@@ -56,44 +71,153 @@ public class MediaProcessingService {
     }
 
     public void processUploadedMovie(String mediaId) {
-        ReentrantLock lock = mediaLocks.computeIfAbsent(mediaId, k -> new ReentrantLock());
+        MediaItem initial = requireMedia(mediaId);
+        if (initial.getSourceFilePath() == null || initial.getSourceFilePath().isBlank()) {
+            updateMovieStatus(mediaId, "FAILED", 0, "No uploaded source video file to process");
+            return;
+        }
+        String origLang = initial.getOriginalLanguage();
+        String relSource = initial.getSourceFilePath();
+
+        runLockedPipeline(
+                mediaId,
+                relSource,
+                origLang,
+                (status, progress, error) -> updateMovieStatus(mediaId, status, progress, error),
+                (probe, generatedThumbUrl) -> {
+                    MediaItem media = requireMedia(mediaId);
+                    media.setSourceWidth(probe.width());
+                    media.setSourceHeight(probe.height());
+                    media.setOriginalResolution(probe.width() + "x" + probe.height()
+                            + " (" + resolveResolutionTierName(probe.width(), probe.height()) + ")");
+                    media.setVideoCodec(probe.videoCodec());
+                    media.setAudioCodec(probe.audioCodec());
+                    media.setVideoBitrate(probe.videoBitrate());
+                    media.setFrameRate(probe.frameRate());
+                    media.setDurationSeconds(probe.durationSeconds());
+                    media.setDuration(formatDurationDisplay(probe.durationSeconds()));
+                    if (generatedThumbUrl != null) {
+                        if (media.getThumbnailUrl() == null || media.getThumbnailUrl().isBlank()) {
+                            media.setThumbnailUrl(generatedThumbUrl);
+                        }
+                        if (media.getImage() == null || media.getImage().isBlank()) {
+                            media.setImage(generatedThumbUrl);
+                        }
+                    }
+                    media.setUpdatedAt(Instant.now());
+                    mediaRepo.save(media);
+                }
+        );
+    }
+
+    @Async("mediaExecutor")
+    public void processEpisodeAsync(Long episodeId) {
+        processEpisode(episodeId);
+    }
+
+    public void processEpisode(Long episodeId) {
+        Episode initial = requireEpisode(episodeId);
+        if (initial.getSourceFilePath() == null || initial.getSourceFilePath().isBlank()) {
+            updateEpisodeStatus(episodeId, "FAILED", 0, "No uploaded source episode video file to process");
+            return;
+        }
+        String assetKey = initial.mediaAssetKey();
+        String relSource = initial.getSourceFilePath();
+        String origLang = initial.getOriginalLanguage();
+
+        runLockedPipeline(
+                assetKey,
+                relSource,
+                origLang,
+                (status, progress, error) -> updateEpisodeStatus(episodeId, status, progress, error),
+                (probe, generatedThumbUrl) -> {
+                    Episode ep = requireEpisode(episodeId);
+                    ep.setSourceWidth(probe.width());
+                    ep.setSourceHeight(probe.height());
+                    ep.setOriginalResolution(probe.width() + "x" + probe.height()
+                            + " (" + resolveResolutionTierName(probe.width(), probe.height()) + ")");
+                    ep.setVideoCodec(probe.videoCodec());
+                    ep.setAudioCodec(probe.audioCodec());
+                    ep.setVideoBitrate(probe.videoBitrate());
+                    ep.setFrameRate(probe.frameRate());
+                    ep.setDurationSeconds(probe.durationSeconds());
+                    ep.setDuration(formatDurationDisplay(probe.durationSeconds()));
+                    if (generatedThumbUrl != null && (ep.getThumbnailUrl() == null || ep.getThumbnailUrl().isBlank())) {
+                        ep.setThumbnailUrl(generatedThumbUrl);
+                    }
+                    ep.setUpdatedAt(Instant.now());
+                    episodeRepo.save(ep);
+                }
+        );
+    }
+
+    @Async("mediaExecutor")
+    public void processSportsHighlightAsync(String eventId, String relSourcePath) {
+        processSportsHighlight(eventId, relSourcePath);
+    }
+
+    public void processSportsHighlight(String eventId, String relSourcePath) {
+        requireSportsEvent(eventId);
+        if (relSourcePath == null || relSourcePath.isBlank()) {
+            updateSportsHighlightStatus(eventId, "FAILED", null);
+            return;
+        }
+        String assetKey = "sport-" + eventId;
+        runLockedPipeline(
+                assetKey,
+                relSourcePath,
+                "English",
+                (status, progress, error) -> updateSportsHighlightStatus(eventId, status, null),
+                (probe, thumbUrl) -> {
+                    // Metadata recorded on quality/audio/subtitle tables under sport-<eventId>
+                }
+        );
+    }
+
+    @FunctionalInterface
+    private interface ProbeMetadataApplier {
+        void apply(MediaProbeResult probe, String generatedThumbnailUrl);
+    }
+
+    private void runLockedPipeline(
+            String assetKey,
+            String sourceRelPath,
+            String originalLanguage,
+            StatusUpdater statusUpdater,
+            ProbeMetadataApplier metadataApplier) {
+        ReentrantLock lock = assetLocks.computeIfAbsent(assetKey, k -> new ReentrantLock());
         lock.lock();
         Path tempDir = null;
         try {
-            MediaItem media = requireMedia(mediaId);
-            if (media.getSourceFilePath() == null || media.getSourceFilePath().isBlank()) {
-                throw new ApiException(HttpStatus.BAD_REQUEST, "No uploaded source video file to process");
-            }
-            Path sourceVideo = storageService.resolveSafe(media.getSourceFilePath());
+            Path sourceVideo = storageService.resolveSafe(sourceRelPath);
             if (!Files.exists(sourceVideo)) {
                 throw new ApiException(HttpStatus.NOT_FOUND, "Stored source video file is missing");
             }
 
-            updateStatus(mediaId, "ANALYZING", 15, null);
+            statusUpdater.update("PROCESSING", 15, null);
             MediaProbeResult probe = ffmpegService.probeMedia(sourceVideo);
 
-            media = requireMedia(mediaId);
-            media.setSourceWidth(probe.width());
-            media.setSourceHeight(probe.height());
-            media.setOriginalResolution(probe.width() + "x" + probe.height() + " (" + resolveResolutionTierName(probe.width(), probe.height()) + ")");
-            media.setVideoCodec(probe.videoCodec());
-            media.setAudioCodec(probe.audioCodec());
-            media.setVideoBitrate(probe.videoBitrate());
-            media.setFrameRate(probe.frameRate());
-            media.setDurationSeconds(probe.durationSeconds());
-            media.setDuration(formatDurationDisplay(probe.durationSeconds()));
-            media.setUpdatedAt(Instant.now());
-            mediaRepo.save(media);
+            String generatedThumbUrl = null;
+            try {
+                Path thumbOut = storageService.resolvePosterOutput(assetKey, "thumb.jpg");
+                ffmpegService.extractThumbnail(sourceVideo, thumbOut, probe.durationSeconds());
+                if (Files.exists(thumbOut)) {
+                    generatedThumbUrl = "/api/media-assets/" + assetKey + "/poster/thumb.jpg";
+                }
+            } catch (RuntimeException ignored) {
+                // Thumbnail extraction failure shouldn't fail full HLS transcode
+            }
 
-            Path hlsDir = storageService.resolveMediaHlsDir(mediaId);
+            metadataApplier.apply(probe, generatedThumbUrl);
+
+            Path hlsDir = storageService.resolveMediaHlsDir(assetKey);
             storageService.deleteDirectoryRecursively(hlsDir);
             Files.createDirectories(hlsDir);
             tempDir = hlsDir.resolve("_tmp");
             Files.createDirectories(tempDir);
 
-            // Clean previous quality rows & embedded tracks before re-creating
-            qualityRepo.deleteAll(qualityRepo.findByMediaIdOrderByHeightAsc(mediaId));
-            List<AudioTrack> existingAudios = audioRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(mediaId);
+            qualityRepo.deleteAll(qualityRepo.findByMediaIdOrderByHeightAsc(assetKey));
+            List<AudioTrack> existingAudios = audioRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(assetKey);
             for (AudioTrack a : existingAudios) {
                 if (a.getSourceStreamIndex() != null) {
                     audioRepo.delete(a);
@@ -104,7 +228,7 @@ public class MediaProcessingService {
             List<VideoQuality> qualityEntities = new ArrayList<>();
             for (QualityRung rung : rungs) {
                 VideoQuality vq = new VideoQuality();
-                vq.setMediaId(mediaId);
+                vq.setMediaId(assetKey);
                 vq.setQualityLabel(rung.label());
                 vq.setDisplayLabel(rung.displayLabel());
                 vq.setWidth(rung.maxWidth());
@@ -115,10 +239,9 @@ public class MediaProcessingService {
                 qualityEntities.add(qualityRepo.save(vq));
             }
 
-            // Prepare audio tracks (embedded + any uploaded external dubbed tracks)
-            updateStatus(mediaId, "PROCESSING", 25, null);
-            String origLang = media.getOriginalLanguage() != null && !media.getOriginalLanguage().isBlank()
-                    ? media.getOriginalLanguage()
+            statusUpdater.update("PROCESSING", 25, null);
+            String origLang = (originalLanguage != null && !originalLanguage.isBlank())
+                    ? originalLanguage
                     : "Original";
 
             for (int i = 0; i < probe.audioStreams().size(); i++) {
@@ -131,7 +254,7 @@ public class MediaProcessingService {
                         : stream.languageName();
 
                 AudioTrack track = new AudioTrack();
-                track.setMediaId(mediaId);
+                track.setMediaId(assetKey);
                 track.setLanguageCode(langCode);
                 track.setLanguageName(langName);
                 track.setTrackName(i == 0 ? langName + " (Original)" : langName);
@@ -140,7 +263,7 @@ public class MediaProcessingService {
                 track.setChannels(stream.channels());
                 track.setSourceStreamIndex(stream.streamIndex());
                 track.setOriginalTrack(i == 0);
-                boolean anyDefaultExists = audioRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(mediaId)
+                boolean anyDefaultExists = audioRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(assetKey)
                         .stream().anyMatch(AudioTrack::isDefaultTrack);
                 track.setDefaultTrack(i == 0 && !anyDefaultExists);
                 track.setStatus("PROCESSING");
@@ -153,8 +276,7 @@ public class MediaProcessingService {
                 audioRepo.save(track);
             }
 
-            // Re-package any previously uploaded external audio tracks
-            for (AudioTrack extAudio : audioRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(mediaId)) {
+            for (AudioTrack extAudio : audioRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(assetKey)) {
                 if (extAudio.getSourceStreamIndex() == null && extAudio.getFilePath() != null) {
                     Path audioPath = storageService.resolveSafe(extAudio.getFilePath());
                     if (Files.exists(audioPath)) {
@@ -169,8 +291,7 @@ public class MediaProcessingService {
                 }
             }
 
-            // Extract text-based embedded subtitles if present and none already stored for that language
-            List<SubtitleTrack> currentSubs = subtitleRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(mediaId);
+            List<SubtitleTrack> currentSubs = subtitleRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(assetKey);
             for (ProbedSubtitleStream subStream : probe.subtitleStreams()) {
                 boolean alreadyExists = currentSubs.stream()
                         .anyMatch(s -> s.getLanguageCode().equalsIgnoreCase(subStream.languageCode()));
@@ -179,10 +300,10 @@ public class MediaProcessingService {
                     ffmpegService.extractEmbeddedSubtitleVtt(sourceVideo, subStream.streamIndex(), tmpVtt);
                     String vttContent = Files.readString(tmpVtt, StandardCharsets.UTF_8);
                     String cleanVtt = ffmpegService.convertAndValidateSubtitleToVtt(vttContent, "vtt");
-                    String relSubPath = storageService.storeSubtitleText(mediaId, subStream.languageCode(), cleanVtt);
+                    String relSubPath = storageService.storeSubtitleText(assetKey, subStream.languageCode(), cleanVtt);
 
                     SubtitleTrack st = new SubtitleTrack();
-                    st.setMediaId(mediaId);
+                    st.setMediaId(assetKey);
                     st.setLanguageCode(subStream.languageCode());
                     st.setLanguageName(subStream.languageName());
                     st.setDisplayName(subStream.languageName());
@@ -194,13 +315,12 @@ public class MediaProcessingService {
                 }
             }
 
-            // Transcode supported video quality renditions without upscaling
             int totalRungs = qualityEntities.size();
             for (int i = 0; i < totalRungs; i++) {
                 VideoQuality vq = qualityEntities.get(i);
                 QualityRung rung = rungs.get(i);
                 int progressPct = 35 + (int) Math.round(((double) i / Math.max(1, totalRungs)) * 45.0);
-                updateStatus(mediaId, "TRANSCODING", progressPct, null);
+                statusUpdater.update("TRANSCODING", progressPct, null);
 
                 vq.setStatus("TRANSCODING");
                 qualityRepo.save(vq);
@@ -213,16 +333,16 @@ public class MediaProcessingService {
                 qualityRepo.save(vq);
             }
 
-            updateStatus(mediaId, "PACKAGING", 90, null);
-            rebuildMasterPlaylist(mediaId);
-            syncMediaLanguagesFromTracks(mediaId);
-            validateGeneratedOutputs(mediaId);
+            statusUpdater.update("GENERATING_HLS", 90, null);
+            rebuildMasterPlaylist(assetKey);
+            syncAssetLanguagesFromTracks(assetKey);
+            validateGeneratedOutputs(assetKey);
 
-            updateStatus(mediaId, "READY", 100, null);
+            statusUpdater.update("READY", 100, null);
         } catch (Exception ex) {
             String err = ex.getMessage() != null ? ex.getMessage() : "Video processing failed";
             if (err.length() > 950) err = err.substring(0, 950);
-            updateStatus(mediaId, "FAILED", 0, err);
+            statusUpdater.update("FAILED", 0, err);
         } finally {
             if (tempDir != null) {
                 try {
@@ -236,20 +356,21 @@ public class MediaProcessingService {
     }
 
     public AudioTrack addDubbedAudioTrack(
-            String mediaId,
+            String assetKey,
             MultipartFile file,
             String languageCode,
             String languageName,
             String trackName,
             boolean makeDefault) {
-        MediaItem media = requireMedia(mediaId);
+        ensureAssetExists(assetKey);
+        Integer durationSeconds = resolveAssetDurationSeconds(assetKey);
         String normCode = ffmpegService.normalizeLanguageCode(languageCode, "en");
         String resolvedLangName = ffmpegService.resolveLanguageName(normCode, languageName);
         String resolvedTrackName = (trackName != null && !trackName.isBlank())
                 ? trackName.trim()
                 : resolvedLangName;
 
-        String relAudioPath = storageService.storeAudioSource(mediaId, normCode, file);
+        String relAudioPath = storageService.storeAudioSource(assetKey, normCode, file);
         Path absAudioPath = storageService.resolveSafe(relAudioPath);
 
         ProbedAudioStream probed;
@@ -261,12 +382,12 @@ public class MediaProcessingService {
         }
 
         if (makeDefault) {
-            clearDefaultAudio(mediaId);
+            clearDefaultAudio(assetKey);
         }
 
-        boolean hasAnyAudio = !audioRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(mediaId).isEmpty();
+        boolean hasAnyAudio = !audioRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(assetKey).isEmpty();
         AudioTrack track = new AudioTrack();
-        track.setMediaId(mediaId);
+        track.setMediaId(assetKey);
         track.setLanguageCode(normCode);
         track.setLanguageName(resolvedLangName);
         track.setTrackName(resolvedTrackName);
@@ -278,19 +399,19 @@ public class MediaProcessingService {
         track.setStatus("PROCESSING");
         track = audioRepo.save(track);
 
-        ReentrantLock lock = mediaLocks.computeIfAbsent(mediaId, k -> new ReentrantLock());
+        ReentrantLock lock = assetLocks.computeIfAbsent(assetKey, k -> new ReentrantLock());
         lock.lock();
         try {
-            Path hlsDir = storageService.resolveMediaHlsDir(mediaId);
+            Path hlsDir = storageService.resolveMediaHlsDir(assetKey);
             Path audioHlsDir = hlsDir.resolve("a_" + track.getId());
-            ffmpegService.transcodeExternalAudio(absAudioPath, media.getDurationSeconds(), audioHlsDir);
+            ffmpegService.transcodeExternalAudio(absAudioPath, durationSeconds, audioHlsDir);
             track.setPlaylistPath(storageService.toRelativePath(audioHlsDir.resolve("index.m3u8")));
             track.setStatus("READY");
             track = audioRepo.save(track);
 
-            syncMediaLanguagesFromTracks(mediaId);
-            if (hasReadyQualities(mediaId)) {
-                rebuildMasterPlaylist(mediaId);
+            syncAssetLanguagesFromTracks(assetKey);
+            if (hasReadyQualities(assetKey)) {
+                rebuildMasterPlaylist(assetKey);
             }
             return track;
         } catch (RuntimeException ex) {
@@ -304,9 +425,9 @@ public class MediaProcessingService {
     }
 
     @Transactional
-    public List<AudioTrack> setDefaultAudioTrack(String mediaId, Long trackId) {
-        requireMedia(mediaId);
-        List<AudioTrack> tracks = audioRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(mediaId);
+    public List<AudioTrack> setDefaultAudioTrack(String assetKey, Long trackId) {
+        ensureAssetExists(assetKey);
+        List<AudioTrack> tracks = audioRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(assetKey);
         AudioTrack target = tracks.stream()
                 .filter(t -> t.getId().equals(trackId))
                 .findFirst()
@@ -315,16 +436,16 @@ public class MediaProcessingService {
             t.setDefaultTrack(t.getId().equals(target.getId()));
         }
         audioRepo.saveAll(tracks);
-        if (hasReadyQualities(mediaId)) {
-            rebuildMasterPlaylist(mediaId);
+        if (hasReadyQualities(assetKey)) {
+            rebuildMasterPlaylist(assetKey);
         }
-        return audioRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(mediaId);
+        return audioRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(assetKey);
     }
 
     @Transactional
-    public void removeAudioTrack(String mediaId, Long trackId) {
-        requireMedia(mediaId);
-        List<AudioTrack> tracks = audioRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(mediaId);
+    public void removeAudioTrack(String assetKey, Long trackId) {
+        ensureAssetExists(assetKey);
+        List<AudioTrack> tracks = audioRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(assetKey);
         AudioTrack target = tracks.stream()
                 .filter(t -> t.getId().equals(trackId))
                 .findFirst()
@@ -339,25 +460,25 @@ public class MediaProcessingService {
         }
         audioRepo.delete(target);
 
-        List<AudioTrack> remaining = audioRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(mediaId);
+        List<AudioTrack> remaining = audioRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(assetKey);
         if (wasDefault && !remaining.isEmpty()) {
             remaining.get(0).setDefaultTrack(true);
             audioRepo.save(remaining.get(0));
         }
-        syncMediaLanguagesFromTracks(mediaId);
-        if (hasReadyQualities(mediaId)) {
-            rebuildMasterPlaylist(mediaId);
+        syncAssetLanguagesFromTracks(assetKey);
+        if (hasReadyQualities(assetKey)) {
+            rebuildMasterPlaylist(assetKey);
         }
     }
 
     public SubtitleTrack addSubtitleTrack(
-            String mediaId,
+            String assetKey,
             MultipartFile file,
             String languageCode,
             String languageName,
             String displayName,
             boolean makeDefault) {
-        requireMedia(mediaId);
+        ensureAssetExists(assetKey);
         String ext = storageService.validateSubtitleUpload(file);
         String rawContent;
         try {
@@ -374,12 +495,12 @@ public class MediaProcessingService {
                 : resolvedLangName;
 
         if (makeDefault) {
-            clearDefaultSubtitle(mediaId);
+            clearDefaultSubtitle(assetKey);
         }
 
-        String relPath = storageService.storeSubtitleText(mediaId, normCode, vttContent);
+        String relPath = storageService.storeSubtitleText(assetKey, normCode, vttContent);
         SubtitleTrack track = new SubtitleTrack();
-        track.setMediaId(mediaId);
+        track.setMediaId(assetKey);
         track.setLanguageCode(normCode);
         track.setLanguageName(resolvedLangName);
         track.setDisplayName(resolvedDisplayName);
@@ -389,16 +510,16 @@ public class MediaProcessingService {
         track.setStatus("READY");
         track = subtitleRepo.save(track);
 
-        if (hasReadyQualities(mediaId)) {
-            rebuildMasterPlaylist(mediaId);
+        if (hasReadyQualities(assetKey)) {
+            rebuildMasterPlaylist(assetKey);
         }
         return track;
     }
 
     @Transactional
-    public List<SubtitleTrack> setDefaultSubtitleTrack(String mediaId, Long subId) {
-        requireMedia(mediaId);
-        List<SubtitleTrack> subs = subtitleRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(mediaId);
+    public List<SubtitleTrack> setDefaultSubtitleTrack(String assetKey, Long subId) {
+        ensureAssetExists(assetKey);
+        List<SubtitleTrack> subs = subtitleRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(assetKey);
         SubtitleTrack target = subs.stream()
                 .filter(s -> s.getId().equals(subId))
                 .findFirst()
@@ -407,17 +528,17 @@ public class MediaProcessingService {
             s.setDefaultTrack(s.getId().equals(target.getId()));
         }
         subtitleRepo.saveAll(subs);
-        if (hasReadyQualities(mediaId)) {
-            rebuildMasterPlaylist(mediaId);
+        if (hasReadyQualities(assetKey)) {
+            rebuildMasterPlaylist(assetKey);
         }
-        return subtitleRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(mediaId);
+        return subtitleRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(assetKey);
     }
 
     @Transactional
-    public void removeSubtitleTrack(String mediaId, Long subId) {
-        requireMedia(mediaId);
+    public void removeSubtitleTrack(String assetKey, Long subId) {
+        ensureAssetExists(assetKey);
         SubtitleTrack target = subtitleRepo.findById(subId)
-                .filter(s -> s.getMediaId().equals(mediaId))
+                .filter(s -> s.getMediaId().equals(assetKey))
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Subtitle track not found"));
         storageService.deleteRelativePath(target.getFilePath());
         if (target.getPlaylistPath() != null) {
@@ -426,31 +547,30 @@ public class MediaProcessingService {
         }
         subtitleRepo.delete(target);
 
-        if (hasReadyQualities(mediaId)) {
-            rebuildMasterPlaylist(mediaId);
+        if (hasReadyQualities(assetKey)) {
+            rebuildMasterPlaylist(assetKey);
         }
     }
 
-    public void rebuildMasterPlaylist(String mediaId) {
-        MediaItem media = requireMedia(mediaId);
-        List<VideoQuality> readyQualities = qualityRepo.findByMediaIdOrderByHeightAsc(mediaId).stream()
+    public void rebuildMasterPlaylist(String assetKey) {
+        ensureAssetExists(assetKey);
+        List<VideoQuality> readyQualities = qualityRepo.findByMediaIdOrderByHeightAsc(assetKey).stream()
                 .filter(q -> "READY".equals(q.getStatus()))
                 .toList();
         if (readyQualities.isEmpty()) {
             return;
         }
 
-        List<AudioTrack> readyAudios = audioRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(mediaId).stream()
+        List<AudioTrack> readyAudios = audioRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(assetKey).stream()
                 .filter(a -> "READY".equals(a.getStatus()) && a.getPlaylistPath() != null)
                 .toList();
-        List<SubtitleTrack> subs = subtitleRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(mediaId);
+        List<SubtitleTrack> subs = subtitleRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(assetKey);
 
-        Path hlsDir = storageService.resolveMediaHlsDir(mediaId);
+        Path hlsDir = storageService.resolveMediaHlsDir(assetKey);
         try {
             Files.createDirectories(hlsDir);
-            int dur = media.getDurationSeconds() != null && media.getDurationSeconds() > 0
-                    ? media.getDurationSeconds()
-                    : 60;
+            Integer rawDur = resolveAssetDurationSeconds(assetKey);
+            int dur = (rawDur != null && rawDur > 0) ? rawDur : 60;
             for (SubtitleTrack sub : subs) {
                 Path subDir = hlsDir.resolve("sub_" + sub.getId());
                 Files.createDirectories(subDir);
@@ -467,31 +587,29 @@ public class MediaProcessingService {
             Path masterPath = hlsDir.resolve("master.m3u8");
             Files.writeString(masterPath, master, StandardCharsets.UTF_8);
 
-            media.setMasterPlaylistPath(storageService.toRelativePath(masterPath));
-            media.setUpdatedAt(Instant.now());
-            mediaRepo.save(media);
+            saveMasterPlaylistPath(assetKey, storageService.toRelativePath(masterPath));
         } catch (IOException ex) {
             throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to write HLS playlists");
         }
     }
 
-    public void deleteAllMediaAssets(String mediaId) {
-        qualityRepo.deleteByMediaId(mediaId);
-        audioRepo.deleteByMediaId(mediaId);
-        subtitleRepo.deleteByMediaId(mediaId);
-        storageService.deleteMediaDirectory(mediaId);
+    public void deleteAllMediaAssets(String assetKey) {
+        qualityRepo.deleteByMediaId(assetKey);
+        audioRepo.deleteByMediaId(assetKey);
+        subtitleRepo.deleteByMediaId(assetKey);
+        storageService.deleteMediaDirectory(assetKey);
     }
 
-    private void validateGeneratedOutputs(String mediaId) {
-        MediaItem media = requireMedia(mediaId);
-        if (media.getMasterPlaylistPath() == null) {
+    private void validateGeneratedOutputs(String assetKey) {
+        String masterRel = resolveMasterPlaylistPath(assetKey);
+        if (masterRel == null || masterRel.isBlank()) {
             throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "Master HLS playlist was not generated");
         }
-        Path master = storageService.resolveSafe(media.getMasterPlaylistPath());
+        Path master = storageService.resolveSafe(masterRel);
         if (!Files.exists(master)) {
             throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "Master HLS playlist file is missing on disk");
         }
-        List<VideoQuality> qualities = qualityRepo.findByMediaIdOrderByHeightAsc(mediaId);
+        List<VideoQuality> qualities = qualityRepo.findByMediaIdOrderByHeightAsc(assetKey);
         if (qualities.isEmpty() || qualities.stream().noneMatch(q -> "READY".equals(q.getStatus()))) {
             throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "No playable video quality renditions were produced");
         }
@@ -506,9 +624,12 @@ public class MediaProcessingService {
         }
     }
 
-    private void syncMediaLanguagesFromTracks(String mediaId) {
-        MediaItem media = requireMedia(mediaId);
-        List<String> langs = audioRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(mediaId).stream()
+    private void syncAssetLanguagesFromTracks(String assetKey) {
+        if (assetKey.startsWith("ep-") || assetKey.startsWith("sport-")) {
+            return;
+        }
+        MediaItem media = requireMedia(assetKey);
+        List<String> langs = audioRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(assetKey).stream()
                 .map(AudioTrack::getLanguageName)
                 .filter(Objects::nonNull)
                 .map(String::trim)
@@ -522,24 +643,80 @@ public class MediaProcessingService {
         }
     }
 
-    private void clearDefaultAudio(String mediaId) {
-        List<AudioTrack> list = audioRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(mediaId);
+    private void ensureAssetExists(String assetKey) {
+        if (assetKey.startsWith("ep-")) {
+            requireEpisode(parsePrefixedLongId(assetKey, "ep-"));
+        } else if (assetKey.startsWith("sport-")) {
+            requireSportsEvent(assetKey.substring("sport-".length()));
+        } else {
+            requireMedia(assetKey);
+        }
+    }
+
+    private Integer resolveAssetDurationSeconds(String assetKey) {
+        if (assetKey.startsWith("ep-")) {
+            return requireEpisode(parsePrefixedLongId(assetKey, "ep-")).getDurationSeconds();
+        }
+        if (assetKey.startsWith("sport-")) {
+            return null;
+        }
+        return requireMedia(assetKey).getDurationSeconds();
+    }
+
+    private String resolveMasterPlaylistPath(String assetKey) {
+        if (assetKey.startsWith("ep-")) {
+            return requireEpisode(parsePrefixedLongId(assetKey, "ep-")).getMasterPlaylistPath();
+        }
+        if (assetKey.startsWith("sport-")) {
+            return requireSportsEvent(assetKey.substring("sport-".length())).getHighlightPlaylistPath();
+        }
+        return requireMedia(assetKey).getMasterPlaylistPath();
+    }
+
+    private void saveMasterPlaylistPath(String assetKey, String masterRelPath) {
+        if (assetKey.startsWith("ep-")) {
+            Episode ep = requireEpisode(parsePrefixedLongId(assetKey, "ep-"));
+            ep.setMasterPlaylistPath(masterRelPath);
+            ep.setUpdatedAt(Instant.now());
+            episodeRepo.save(ep);
+        } else if (assetKey.startsWith("sport-")) {
+            SportsEvent ev = requireSportsEvent(assetKey.substring("sport-".length()));
+            ev.setHighlightPlaylistPath(masterRelPath);
+            sportsRepo.save(ev);
+        } else {
+            MediaItem media = requireMedia(assetKey);
+            media.setMasterPlaylistPath(masterRelPath);
+            media.setUpdatedAt(Instant.now());
+            mediaRepo.save(media);
+        }
+    }
+
+    private Long parsePrefixedLongId(String assetKey, String prefix) {
+        try {
+            return Long.parseLong(assetKey.substring(prefix.length()));
+        } catch (NumberFormatException ex) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid asset identifier");
+        }
+    }
+
+    private void clearDefaultAudio(String assetKey) {
+        List<AudioTrack> list = audioRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(assetKey);
         list.forEach(t -> t.setDefaultTrack(false));
         audioRepo.saveAll(list);
     }
 
-    private void clearDefaultSubtitle(String mediaId) {
-        List<SubtitleTrack> list = subtitleRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(mediaId);
+    private void clearDefaultSubtitle(String assetKey) {
+        List<SubtitleTrack> list = subtitleRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(assetKey);
         list.forEach(s -> s.setDefaultTrack(false));
         subtitleRepo.saveAll(list);
     }
 
-    private boolean hasReadyQualities(String mediaId) {
-        return qualityRepo.findByMediaIdOrderByHeightAsc(mediaId).stream()
+    private boolean hasReadyQualities(String assetKey) {
+        return qualityRepo.findByMediaIdOrderByHeightAsc(assetKey).stream()
                 .anyMatch(q -> "READY".equals(q.getStatus()));
     }
 
-    private void updateStatus(String mediaId, String status, int progress, String error) {
+    private void updateMovieStatus(String mediaId, String status, int progress, String error) {
         MediaItem media = requireMedia(mediaId);
         media.setProcessingStatus(status);
         media.setProcessingProgress(progress);
@@ -548,9 +725,37 @@ public class MediaProcessingService {
         mediaRepo.save(media);
     }
 
+    private void updateEpisodeStatus(Long episodeId, String status, int progress, String error) {
+        Episode ep = requireEpisode(episodeId);
+        ep.setProcessingStatus(status);
+        ep.setProcessingProgress(progress);
+        ep.setProcessingError(error);
+        ep.setUpdatedAt(Instant.now());
+        episodeRepo.save(ep);
+    }
+
+    private void updateSportsHighlightStatus(String eventId, String status, String playlistPath) {
+        SportsEvent ev = requireSportsEvent(eventId);
+        ev.setHighlightStatus(status);
+        if (playlistPath != null) {
+            ev.setHighlightPlaylistPath(playlistPath);
+        }
+        sportsRepo.save(ev);
+    }
+
     private MediaItem requireMedia(String mediaId) {
         return mediaRepo.findById(mediaId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Media item not found"));
+    }
+
+    private Episode requireEpisode(Long episodeId) {
+        return episodeRepo.findById(episodeId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Episode not found"));
+    }
+
+    private SportsEvent requireSportsEvent(String eventId) {
+        return sportsRepo.findById(eventId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Sports event not found"));
     }
 
     private String resolveResolutionTierName(int w, int h) {

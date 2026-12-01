@@ -1,9 +1,23 @@
 import { useRef, useState } from 'react'
 import Icon from './Icon.jsx'
 
-function HeroBanner({ slides, favorites, onPlay, onFavorite }) {
+function HeroBanner({ slides = [], onPlay }) {
   const [activeIndex, setActiveIndex] = useState(0)
   const trackRef = useRef(null)
+
+  if (!slides || slides.length === 0) {
+    return (
+      <section className="rounded-3xl border border-white/[0.08] bg-midnight-900 px-6 py-14 text-center sm:px-10">
+        <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-red-400">Cineflick</p>
+        <h2 className="mt-2 text-2xl font-black tracking-tight text-white sm:text-3xl">
+          Welcome to Cineflick
+        </h2>
+        <p className="mx-auto mt-2 max-w-md text-xs leading-6 text-slate-400">
+          Browse Movies, Series, Live TV, Sports, Games, and Kids once content is published from the Admin workspace.
+        </p>
+      </section>
+    )
+  }
 
   function scrollToSlide(index) {
     const track = trackRef.current
@@ -39,8 +53,6 @@ function HeroBanner({ slides, favorites, onPlay, onFavorite }) {
         tabIndex={0}
       >
         {slides.map((media, index) => {
-          const isFavorite = favorites.includes(media.id)
-
           return (
             <article
               aria-label={`${index + 1} of ${slides.length}: ${media.title}`}
@@ -48,16 +60,15 @@ function HeroBanner({ slides, favorites, onPlay, onFavorite }) {
               className="relative isolate min-h-[430px] w-full shrink-0 snap-start bg-midnight-900 sm:min-h-[450px] lg:min-h-[430px]"
               key={media.id}
             >
-              <img
-                alt=""
-                className="absolute inset-0 -z-20 h-full w-full object-cover object-[center_45%] lg:left-auto lg:w-[74%]"
-                style={
-                  media.id === 'kalki-2898' || media.id === 'oppenheimer'
-                    ? { objectPosition: 'center 20%' }
-                    : undefined
-                }
-                src={media.image}
-              />
+              {(media.backdropUrl && media.type !== 'Games' ? media.backdropUrl : media.image) ? (
+                <img
+                  alt=""
+                  className="absolute inset-0 -z-20 h-full w-full object-cover object-[center_45%] lg:left-auto lg:w-[74%]"
+                  src={media.backdropUrl && media.type !== 'Games' ? media.backdropUrl : media.image}
+                />
+              ) : (
+                <div className="absolute inset-0 -z-20 bg-gradient-to-br from-slate-800 via-midnight-900 to-black lg:left-auto lg:w-[74%]" />
+              )}
               <div className="absolute inset-0 -z-10 bg-gradient-to-r from-midnight-950 via-midnight-950/90 to-midnight-950/20" />
               <div className="absolute inset-0 -z-10 bg-gradient-to-t from-midnight-950/90 via-transparent to-midnight-950/15" />
               <div className="absolute inset-y-0 right-0 -z-10 hidden w-[45%] bg-gradient-to-l from-transparent to-midnight-950 lg:block" />
@@ -114,16 +125,6 @@ function HeroBanner({ slides, favorites, onPlay, onFavorite }) {
                   >
                     <Icon className="h-4 w-4" name="play" />
                     Watch now
-                  </button>
-                  <button
-                    aria-label={isFavorite ? 'Remove from My List' : 'Add to My List'}
-                    aria-pressed={isFavorite}
-                    className="flex h-11 items-center gap-2 rounded-xl border border-white/20 bg-white/[0.07] px-4 text-xs font-semibold text-white backdrop-blur transition hover:bg-white/[0.14]"
-                    onClick={() => onFavorite(media.id)}
-                    type="button"
-                  >
-                    <Icon className="h-4 w-4" name={isFavorite ? 'check' : 'plus'} />
-                    {isFavorite ? 'In My List' : 'My List'}
                   </button>
                 </div>
               </div>

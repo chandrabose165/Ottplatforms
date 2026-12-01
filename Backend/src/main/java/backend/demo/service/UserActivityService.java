@@ -20,10 +20,10 @@ public class UserActivityService {
     private static final int PREVIEW_LIMIT_SECONDS = 60;
     private static final long THIRTY_DAYS_MS = 30L * 24 * 60 * 60 * 1000;
     private static final DateTimeFormatter TX_DATE_FMT = DateTimeFormatter.ofPattern("MMM dd, yyyy", Locale.ENGLISH);
-    private static final List<String> SUPPORTED_QUALITIES = List.of("480p", "720p", "1080p", "4K");
-    private static final List<String> DEFAULT_SUBTITLE_LANGUAGES = List.of("Off", "English", "Hindi", "Telugu");
 
     private final MediaItemRepository mediaRepo;
+    private final EpisodeRepository episodeRepo;
+    private final SeasonRepository seasonRepo;
     private final UserFavoriteRepository favoriteRepo;
     private final ProfileWatchRecordRepository watchRepo;
     private final MediaRatingRepository ratingRepo;
@@ -38,9 +38,12 @@ public class UserActivityService {
     private final AudioTrackRepository audioRepo;
     private final SubtitleTrackRepository subtitleRepo;
     private final MediaStorageService storageService;
+    private final ParentalPolicyService parentalPolicy;
 
     public UserActivityService(
             MediaItemRepository mediaRepo,
+            EpisodeRepository episodeRepo,
+            SeasonRepository seasonRepo,
             UserFavoriteRepository favoriteRepo,
             ProfileWatchRecordRepository watchRepo,
             MediaRatingRepository ratingRepo,
@@ -54,8 +57,11 @@ public class UserActivityService {
             VideoQualityRepository qualityRepo,
             AudioTrackRepository audioRepo,
             SubtitleTrackRepository subtitleRepo,
-            MediaStorageService storageService) {
+            MediaStorageService storageService,
+            ParentalPolicyService parentalPolicy) {
         this.mediaRepo = mediaRepo;
+        this.episodeRepo = episodeRepo;
+        this.seasonRepo = seasonRepo;
         this.favoriteRepo = favoriteRepo;
         this.watchRepo = watchRepo;
         this.ratingRepo = ratingRepo;
@@ -70,6 +76,7 @@ public class UserActivityService {
         this.audioRepo = audioRepo;
         this.subtitleRepo = subtitleRepo;
         this.storageService = storageService;
+        this.parentalPolicy = parentalPolicy;
     }
 
     public FavoritesResponse getFavorites(Long userId) {
@@ -134,6 +141,7 @@ public class UserActivityService {
         }
         MediaItem media = ensureMediaExists(request.mediaId());
         String profileId = resolveProfileId(request.profileId());
+        enforceParentalIfRealMedia(media, userId, profileId);
 
         ProfileWatchRecord record = watchRepo
                 .findByUserIdAndProfileIdAndMediaId(userId, profileId, media.getId())
@@ -173,6 +181,7 @@ public class UserActivityService {
             Long userId, String mediaId, UpdatePlaybackProgressRequest request) {
         MediaItem media = ensureMediaExists(mediaId);
         String profileId = resolveProfileId(request.profileId());
+        enforceParentalIfRealMedia(media, userId, profileId);
 
         ProfileWatchRecord record = watchRepo
                 .findByUserIdAndProfileIdAndMediaId(userId, profileId, mediaId)
@@ -216,6 +225,7 @@ public class UserActivityService {
             String qualityParam, String audioParam, String subsParam) {
         MediaItem media = ensureMediaExists(mediaId);
         String profileId = resolveProfileId(profileIdParam);
+        enforceParentalIfRealMedia(media, userId, profileId);
         ProfileWatchRecord record = (userId != null)
                 ? watchRepo.findByUserIdAndProfileIdAndMediaId(userId, profileId, mediaId).orElse(null)
                 : null;
@@ -238,6 +248,7 @@ public class UserActivityService {
             Long userId, String mediaId, UpdatePlaybackTracksRequest request) {
         MediaItem media = ensureMediaExists(mediaId);
         String profileId = resolveProfileId(request != null ? request.profileId() : null);
+        enforceParentalIfRealMedia(media, userId, profileId);
 
         ProfileWatchRecord record = null;
         if (userId != null) {
@@ -319,7 +330,7 @@ public class UserActivityService {
                 .toList();
 
         List<String> availableQualities;
-        QualityStreamInfo qualityInfo;
+        QualityStreamInfo qualityInfo = null;
         if (!readyQualities.isEmpty()) {
             List<String> qList = new ArrayList<>();
             qList.add("Auto");
@@ -341,57 +352,34 @@ public class UserActivityService {
                     masterPlaylistUrl != null ? masterPlaylistUrl : "/api/playback/" + media.getId() + "/hls/master.m3u8"
             );
         } else {
-            availableQualities = SUPPORTED_QUALITIES;
-            qualityInfo = switch (selectedQuality) {
-                case "480p" -> new QualityStreamInfo("480p", "854x480", "1.5 Mbps", "HLS",
-                        "/api/playback/" + media.getId() + "/manifest?quality=480p");
-                case "720p" -> new QualityStreamInfo("720p", "1280x720", "3.5 Mbps", "HLS",
-                        "/api/playback/" + media.getId() + "/manifest?quality=720p");
-                case "4K" -> new QualityStreamInfo("4K", "3840x2160", "20 Mbps", "HLS",
-                        "/api/playback/" + media.getId() + "/manifest?quality=4K");
-                default -> new QualityStreamInfo("1080p", "1920x1080", "8.0 Mbps", "HLS",
-                        "/api/playback/" + media.getId() + "/manifest?quality=1080p");
-            };
+            availableQualities = List.of();
         }
 
         List<String> availableAudio = !readyAudioTracks.isEmpty()
                 ? readyAudioTracks.stream().map(AudioTrack::getTrackName).toList()
-                : (media.getLanguages().isEmpty() ? List.of("English") : List.copyOf(media.getLanguages()));
-        String codec = (!readyAudioTracks.isEmpty() ? readyAudioTracks.get(0).getCodec().toUpperCase(Locale.ROOT)
-                : ("4K".equals(selectedQuality) || "1080p".equals(selectedQuality) ? "Dolby Digital Plus 5.1" : "AAC 2.0"));
-        String channels = (!readyAudioTracks.isEmpty() ? readyAudioTracks.get(0).getChannels()
-                : (codec.contains("5.1") ? "5.1 Surround" : "Stereo"));
-        AudioTrackInfo audioInfo = new AudioTrackInfo(
-                selectedAudio,
-                codec,
-                channels,
-                selectedAudio + " · " + channels,
-                "/api/playback/" + media.getId() + "/audio?lang=" + selectedAudio
-        );
+                : List.copyOf(media.getLanguages());
+        AudioTrackInfo audioInfo = !readyAudioTracks.isEmpty()
+                ? new AudioTrackInfo(
+                        selectedAudio,
+                        readyAudioTracks.get(0).getCodec().toUpperCase(Locale.ROOT),
+                        readyAudioTracks.get(0).getChannels(),
+                        selectedAudio + " · " + readyAudioTracks.get(0).getChannels(),
+                        masterPlaylistUrl)
+                : null;
 
-        List<String> availableSubs;
-        if (!readySubTracks.isEmpty() || hlsAvailable || media.getSourceFilePath() != null) {
-            LinkedHashSet<String> sSet = new LinkedHashSet<>();
-            sSet.add("Off");
-            readySubTracks.forEach(s -> sSet.add(s.getDisplayName()));
-            availableSubs = List.copyOf(sSet);
-        } else {
-            LinkedHashSet<String> subsSet = new LinkedHashSet<>(DEFAULT_SUBTITLE_LANGUAGES);
-            subsSet.addAll(availableAudio);
-            availableSubs = List.copyOf(subsSet);
-        }
+        LinkedHashSet<String> sSet = new LinkedHashSet<>();
+        sSet.add("Off");
+        readySubTracks.forEach(s -> sSet.add(s.getDisplayName()));
+        List<String> availableSubs = List.copyOf(sSet);
 
-        boolean subsEnabled = !"Off".equalsIgnoreCase(selectedSubs);
         Optional<SubtitleTrack> matchedSubTrack = findMatchingSubtitleTrack(readySubTracks, selectedSubs);
-        List<SubtitleCue> cues = subsEnabled && matchedSubTrack.isEmpty()
-                ? buildSubtitleCues(media, selectedSubs)
-                : List.of();
+        boolean subsEnabled = !"Off".equalsIgnoreCase(selectedSubs) && matchedSubTrack.isPresent();
         SubtitleTrackInfo subtitleInfo = new SubtitleTrackInfo(
-                selectedSubs,
+                subsEnabled ? matchedSubTrack.get().getDisplayName() : "Off",
                 "VTT",
                 subsEnabled,
-                subsEnabled ? "/api/playback/" + media.getId() + "/subtitles.vtt?lang=" + selectedSubs : null,
-                cues
+                subsEnabled ? "/api/playback/" + media.getId() + "/subtitles.vtt?lang=" + matchedSubTrack.get().getLanguageCode() : null,
+                List.of()
         );
 
         return new PlaybackStreamResponse(
@@ -426,21 +414,17 @@ public class UserActivityService {
         List<VideoQuality> readyQualities = qualityRepo.findByMediaIdOrderByHeightAsc(media.getId()).stream()
                 .filter(q -> "READY".equals(q.getStatus()))
                 .toList();
-        if (!readyQualities.isEmpty()) {
-            if (quality == null || quality.isBlank() || "Auto".equalsIgnoreCase(quality.trim())) {
-                return "Auto";
-            }
-            return readyQualities.stream()
-                    .map(VideoQuality::getQualityLabel)
-                    .filter(q -> q.equalsIgnoreCase(quality.trim()))
-                    .findFirst()
-                    .orElse("Auto");
+        if (readyQualities.isEmpty()) {
+            return "Auto";
         }
-        if (quality == null || quality.isBlank()) return "1080p";
-        return SUPPORTED_QUALITIES.stream()
+        if (quality == null || quality.isBlank() || "Auto".equalsIgnoreCase(quality.trim())) {
+            return "Auto";
+        }
+        return readyQualities.stream()
+                .map(VideoQuality::getQualityLabel)
                 .filter(q -> q.equalsIgnoreCase(quality.trim()))
                 .findFirst()
-                .orElse("1080p");
+                .orElse("Auto");
     }
 
     private String resolveAudioLanguage(MediaItem media, String audio) {
@@ -475,27 +459,20 @@ public class UserActivityService {
 
     private String resolveSubtitleLanguage(MediaItem media, String subs) {
         List<SubtitleTrack> subTracks = subtitleRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(media.getId());
-        if (!subTracks.isEmpty() || media.getSourceFilePath() != null) {
-            if (subs == null || subs.isBlank()) {
-                return subTracks.stream()
-                        .filter(SubtitleTrack::isDefaultTrack)
-                        .findFirst()
-                        .map(SubtitleTrack::getDisplayName)
-                        .orElse("Off");
-            }
-            if ("Off".equalsIgnoreCase(subs.trim())) return "Off";
-            return findMatchingSubtitleTrack(subTracks, subs)
+        if (subTracks.isEmpty()) {
+            return "Off";
+        }
+        if (subs == null || subs.isBlank()) {
+            return subTracks.stream()
+                    .filter(SubtitleTrack::isDefaultTrack)
+                    .findFirst()
                     .map(SubtitleTrack::getDisplayName)
                     .orElse("Off");
         }
-        if (subs == null || subs.isBlank()) return "English";
         if ("Off".equalsIgnoreCase(subs.trim())) return "Off";
-        LinkedHashSet<String> all = new LinkedHashSet<>(DEFAULT_SUBTITLE_LANGUAGES);
-        all.addAll(media.getLanguages());
-        return all.stream()
-                .filter(s -> s.equalsIgnoreCase(subs.trim()))
-                .findFirst()
-                .orElse(subs.trim());
+        return findMatchingSubtitleTrack(subTracks, subs)
+                .map(SubtitleTrack::getDisplayName)
+                .orElse("Off");
     }
 
     private Optional<SubtitleTrack> findMatchingSubtitleTrack(List<SubtitleTrack> tracks, String selector) {
@@ -508,48 +485,6 @@ public class UserActivityService {
                         || s.getLanguageName().equalsIgnoreCase(trimmed)
                         || s.getLanguageCode().equalsIgnoreCase(trimmed))
                 .findFirst();
-    }
-
-    private List<SubtitleCue> buildSubtitleCues(MediaItem media, String language) {
-        String title = media.getTitle();
-        return switch (language.toLowerCase(Locale.ROOT)) {
-            case "telugu" -> List.of(
-                new SubtitleCue(0, 6, "[" + title + " — తెలుగు ఆడియో ఉపశీర్షికలు]"),
-                new SubtitleCue(6, 15, "ప్రయాణం ఇప్పుడు ప్రారంభమవుతుంది..."),
-                new SubtitleCue(15, 30, "ప్రతి నిర్ణయం భవిష్యత్తును మారుస్తుంది."),
-                new SubtitleCue(30, 60, "Cineflickలో పూర్తి సినిమాను ఆస్వాదించండి.")
-            );
-            case "hindi" -> List.of(
-                new SubtitleCue(0, 6, "[" + title + " — हिंदी उपशीर्षक]"),
-                new SubtitleCue(6, 15, "सफर अब शुरू होता है..."),
-                new SubtitleCue(15, 30, "हर फैसला आने वाले कल को बदल देता है।"),
-                new SubtitleCue(30, 60, "Cineflick पर पूरा शो देखें।")
-            );
-            case "tamil" -> List.of(
-                new SubtitleCue(0, 6, "[" + title + " — தமிழ் துணைத்தலைப்பு]"),
-                new SubtitleCue(6, 15, "பயணம் இப்போது தொடங்குகிறது..."),
-                new SubtitleCue(15, 30, "ஒவ்வொரு முடிவும் எதிர்காலத்தை மாற்றும்."),
-                new SubtitleCue(30, 60, "Cineflick-இல் தொடர்ந்து பாருங்கள்.")
-            );
-            case "kannada" -> List.of(
-                new SubtitleCue(0, 6, "[" + title + " — ಕನ್ನಡ ಉಪಶೀರ್ಷಿಕೆಗಳು]"),
-                new SubtitleCue(6, 15, "ಪ್ರಯಾಣ ಈಗ ಆರಂಭವಾಗುತ್ತದೆ..."),
-                new SubtitleCue(15, 30, "ಪ್ರತಿ ನಿರ್ಧಾರವು ಭವಿಷ್ಯವನ್ನು ಬದಲಾಯಿಸುತ್ತದೆ."),
-                new SubtitleCue(30, 60, "Cineflick ನಲ್ಲಿ ವೀಕ್ಷಿಸಿ.")
-            );
-            case "malayalam" -> List.of(
-                new SubtitleCue(0, 6, "[" + title + " — മലയാളം സബ്‌ടൈറ്റിലുകൾ]"),
-                new SubtitleCue(6, 15, "യാത്ര ഇപ്പോൾ ആരംഭിക്കുന്നു..."),
-                new SubtitleCue(15, 30, "ഓരോ തീരുമാനവും ഭാവിയെ മാറ്റുന്നു."),
-                new SubtitleCue(30, 60, "Cineflick-ൽ തുടർന്നും കാണുക.")
-            );
-            default -> List.of(
-                new SubtitleCue(0, 6, "[" + title + " — " + language + " Subtitles]"),
-                new SubtitleCue(6, 15, "The journey begins right here..."),
-                new SubtitleCue(15, 30, "Every choice shapes what comes next."),
-                new SubtitleCue(30, 60, "Streaming now on Cineflick.")
-            );
-        };
     }
 
     @Transactional
@@ -656,52 +591,148 @@ public class UserActivityService {
     }
 
     public String getWebVttSubtitles(String mediaId, String language) {
-        MediaItem media = ensureMediaExists(mediaId);
+        ensureMediaExists(mediaId);
         List<SubtitleTrack> storedSubs = subtitleRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(mediaId);
-        if (!storedSubs.isEmpty()) {
-            if ("Off".equalsIgnoreCase(language)) {
-                return "WEBVTT\n";
-            }
-            Optional<SubtitleTrack> match = findMatchingSubtitleTrack(storedSubs, language);
-            if (match.isPresent()) {
-                return storageService.readText(match.get().getFilePath());
-            }
-        }
-        String resolvedLang = resolveSubtitleLanguage(media, language);
-        if ("Off".equalsIgnoreCase(resolvedLang)) {
+        if (storedSubs.isEmpty() || "Off".equalsIgnoreCase(language)) {
             return "WEBVTT\n";
         }
-        List<SubtitleCue> cues = buildSubtitleCues(media, resolvedLang);
-        StringBuilder sb = new StringBuilder("WEBVTT\n\n");
-        for (SubtitleCue cue : cues) {
-            sb.append(formatVttTime(cue.startSeconds()))
-              .append(" --> ")
-              .append(formatVttTime(cue.endSeconds()))
-              .append("\n")
-              .append(cue.text())
-              .append("\n\n");
-        }
-        return sb.toString();
+        Optional<SubtitleTrack> match = findMatchingSubtitleTrack(storedSubs, language);
+        return match.map(s -> storageService.readText(s.getFilePath())).orElse("WEBVTT\n");
     }
 
-    public Resource loadHlsAsset(String mediaId, String assetPath) {
-        MediaItem media = ensureMediaExists(mediaId);
-        if (!media.isPublished()) {
-            throw new ApiException(HttpStatus.NOT_FOUND, "Media title is not published");
+    @Transactional
+    public PlaybackStateResponse updateEpisodeProgress(
+            Long userId, Long episodeId, UpdatePlaybackProgressRequest request) {
+        Episode ep = episodeRepo.findById(episodeId)
+                .filter(Episode::isPublished)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Episode not found"));
+        MediaItem series = mediaRepo.findById(ep.getSeriesId())
+                .filter(MediaItem::isPublished)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Series not found"));
+        String profileId = resolveProfileId(request != null ? request.profileId() : null);
+        parentalPolicy.enforceAllowedForPlayback(series, userId, profileId);
+
+        String assetKey = ep.mediaAssetKey();
+        ProfileWatchRecord record = watchRepo
+                .findByUserIdAndProfileIdAndMediaId(userId, profileId, assetKey)
+                .orElseGet(() -> {
+                    ProfileWatchRecord r = new ProfileWatchRecord();
+                    r.setUserId(userId);
+                    r.setProfileId(profileId);
+                    r.setMediaId(assetKey);
+                    r.setAudioLanguage(ep.getOriginalLanguage() != null ? ep.getOriginalLanguage() : "English");
+                    return r;
+                });
+        if (record.getWatchCount() == 0) {
+            record.setWatchCount(1);
+        }
+        if (request != null) {
+            if (request.elapsedSeconds() != null) record.setElapsedSeconds(request.elapsedSeconds());
+            if (request.progress() != null) record.setProgress(request.progress());
+            if (request.quality() != null && !request.quality().isBlank()) record.setQuality(request.quality());
+            if (request.audio() != null && !request.audio().isBlank()) record.setAudioLanguage(request.audio());
+            if (request.subs() != null && !request.subs().isBlank()) record.setSubtitles(request.subs());
+        }
+        record.setLastWatchedAt(java.time.Instant.now());
+        record = watchRepo.save(record);
+
+        boolean hasSubscription = hasActiveSubscription(userId);
+        return new PlaybackStateResponse(
+                assetKey,
+                profileId,
+                record.getWatchCount(),
+                record.getProgress(),
+                record.getElapsedSeconds(),
+                record.getQuality(),
+                record.getAudioLanguage(),
+                record.getSubtitles(),
+                hasSubscription,
+                PREVIEW_LIMIT_SECONDS,
+                false
+        );
+    }
+
+    public String getEpisodeWebVttSubtitles(Long episodeId, String language) {
+        Episode ep = episodeRepo.findById(episodeId)
+                .filter(Episode::isPublished)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Episode not found"));
+        String assetKey = ep.mediaAssetKey();
+        List<SubtitleTrack> storedSubs = subtitleRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(assetKey);
+        if ("Off".equalsIgnoreCase(language) || storedSubs.isEmpty()) {
+            return "WEBVTT\n";
+        }
+        Optional<SubtitleTrack> match = findMatchingSubtitleTrack(storedSubs, language);
+        return match.map(s -> storageService.readText(s.getFilePath())).orElse("WEBVTT\n");
+    }
+
+    public Resource loadHlsAsset(String assetKey, String assetPath) {
+        return loadHlsAsset(assetKey, assetPath, false);
+    }
+
+    public Resource loadHlsAsset(String assetKey, String assetPath, boolean isAdmin) {
+        if (assetKey != null && assetKey.startsWith("ep-")) {
+            Long epId;
+            try {
+                epId = Long.parseLong(assetKey.substring(3));
+            } catch (NumberFormatException ex) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid episode identifier");
+            }
+            Episode ep = episodeRepo.findById(epId)
+                    .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Episode not found"));
+            Season season = seasonRepo.findById(ep.getSeasonId())
+                    .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Season not found"));
+            MediaItem series = mediaRepo.findById(ep.getSeriesId())
+                    .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Series not found"));
+            if (!isAdmin && (!ep.isPublished() || !season.isPublished() || !series.isPublished())) {
+                throw new ApiException(HttpStatus.NOT_FOUND, "Episode is not published");
+            }
+        } else if (assetKey != null && assetKey.startsWith("sport-")) {
+            String eventId = assetKey.substring("sport-".length());
+            SportsEvent ev = sportsRepo.findById(eventId)
+                    .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Sports match not found"));
+            if (!isAdmin && !ev.isPublished()) {
+                throw new ApiException(HttpStatus.NOT_FOUND, "Sports match is not published");
+            }
+        } else {
+            MediaItem media = ensureMediaExists(assetKey);
+            if (!isAdmin && !media.isPublished()) {
+                throw new ApiException(HttpStatus.NOT_FOUND, "Media title is not published");
+            }
         }
         String cleaned = assetPath != null ? assetPath.replace('\\', '/').replaceAll("^/+", "") : "";
         if (cleaned.isBlank() || cleaned.contains("..")) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid HLS asset path");
         }
-        return storageService.loadAsResource(mediaId + "/hls/" + cleaned);
+        return storageService.loadAsResource(assetKey + "/hls/" + cleaned);
     }
 
     public Resource loadPosterAsset(String mediaId, String filename) {
-        ensureMediaExists(mediaId);
-        if (filename == null || filename.isBlank() || filename.contains("/") || filename.contains("\\") || filename.contains("..")) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid poster filename");
+        return loadMediaAsset(mediaId, "poster", filename);
+    }
+
+    public Resource loadMediaAsset(String assetKey, String kind, String filename) {
+        if (assetKey == null || assetKey.isBlank() || assetKey.contains("..") || assetKey.contains("/") || assetKey.contains("\\")) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid asset identifier");
         }
-        return storageService.loadAsResource(mediaId + "/poster/" + filename);
+        if (kind == null || (!"poster".equals(kind) && !"backdrop".equals(kind) && !"trailer".equals(kind))) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid media asset type");
+        }
+        if (filename == null || filename.isBlank() || filename.contains("/") || filename.contains("\\") || filename.contains("..")) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid asset filename");
+        }
+        return storageService.loadAsResource(assetKey + "/" + kind + "/" + filename);
+    }
+
+    private void enforceParentalIfRealMedia(MediaItem media, Long userId, String profileId) {
+        if (media == null) return;
+        String id = media.getId();
+        if (id != null && (id.startsWith("live-") || sportsRepo.existsById(id))) {
+            return;
+        }
+        if (!media.isPublished()) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "Media title is not published");
+        }
+        parentalPolicy.enforceAllowedForPlayback(media, userId, profileId);
     }
 
     private String formatVttTime(int totalSeconds) {

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { cineflickApi, getAuthToken } from '../api/cineflickApi.js'
 import Icon from './Icon.jsx'
 
-const navLinks = ['Home', 'Movies', 'Series', 'Live TV', 'Sports', 'Games', 'Kids', 'My List']
+const navLinks = ['Home', 'Movies', 'Series', 'Live TV', 'Sports', 'Games', 'Kids']
 const filterOptions = {
   type: ['All', 'Movie', 'Series'],
   genre: ['All', 'Action', 'Romance', 'Horror', 'Drama', 'Sci-fi', 'Documentary', 'Thriller'],
@@ -11,7 +11,6 @@ const filterOptions = {
 const profileLinks = [
   { icon: 'clock', label: 'Watch History' },
   { icon: 'download', label: 'Downloads' },
-  { icon: 'bookmark', label: 'My List' },
   { icon: 'shield', label: 'Parental Controls' },
   { icon: 'info', label: 'Help & Support' },
   { icon: 'settings', label: 'Settings' },
@@ -79,15 +78,17 @@ function TopBar({ search, onSearch, filters, onFiltersChange, activeNav, user, m
           onClick={() => onNavigate('Home')}
           type="button"
         >
-          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-gradient-to-br from-red-500 to-orange-500 shadow-md shadow-red-950/40">
-            <Icon name="play" className="ml-0.5 h-4 w-4 fill-white text-white" />
-          </span>
-          <span className="hidden text-lg font-black tracking-tight text-white sm:inline">Cineflick</span>
+          <img
+            alt="Cineflick"
+            className="h-7 w-28 object-contain sm:h-9 sm:w-44"
+            draggable="false"
+            src="/cineflick-navbar-logo.png"
+          />
         </button>
 
         <nav
           aria-label="Main navigation"
-          className="min-w-0 flex-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className="ml-2 min-w-0 flex-1 overflow-x-auto [scrollbar-width:none] sm:ml-12 [&::-webkit-scrollbar]:hidden"
         >
           <div className="flex min-w-max items-center gap-0.5 sm:gap-1">
             {navLinks.map((link) => (

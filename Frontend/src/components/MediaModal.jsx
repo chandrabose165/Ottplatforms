@@ -2,13 +2,16 @@ import { useEffect, useState } from 'react'
 import { cineflickApi, getAuthToken } from '../api/cineflickApi.js'
 import Icon from './Icon.jsx'
 
-function MediaModal({ media, profileId = 'Person', initialRating = 0, isFavorite, onClose, onFavorite, onPlay, onRate, onRateComplete, onSelectMedia }) {
+function MediaModal({ media, profileId = 'Person', initialRating = 0, onClose, onPlay, onRate, onRateComplete, onSelectMedia }) {
   const [isPlaying, setIsPlaying] = useState(false)
   const [rating, setRating] = useState(initialRating)
   const [hoverRating, setHoverRating] = useState(0)
-  const [activeTab, setActiveTab] = useState('About')
+  const isSeries = (media?.type || '').toLowerCase() === 'series'
+  const [activeTab, setActiveTab] = useState(isSeries ? 'Episodes' : 'About')
   const [downloaded, setDownloaded] = useState(false)
   const [details, setDetails] = useState(null)
+  const [seriesInfo, setSeriesInfo] = useState(null)
+  const [selectedSeasonIdx, setSelectedSeasonIdx] = useState(0)
 
   useEffect(() => {
     if (!media?.id) return undefined
@@ -21,8 +24,15 @@ function MediaModal({ media, profileId = 'Person', initialRating = 0, isFavorite
         setDownloaded(Boolean(res.downloaded))
       })
       .catch(() => {})
+    if ((media.type || '').toLowerCase() === 'series') {
+      cineflickApi.getSeriesDetails(media.id, profileId)
+        .then((res) => {
+          if (!cancelled && res) setSeriesInfo(res)
+        })
+        .catch(() => {})
+    }
     return () => { cancelled = true }
-  }, [media?.id, profileId])
+  }, [media?.id, media?.type, profileId])
 
   async function toggleDownload() {
     if (!getAuthToken() || !media?.id) {
@@ -97,22 +107,29 @@ function MediaModal({ media, profileId = 'Person', initialRating = 0, isFavorite
             <button
               className="flex h-11 items-center gap-2.5 rounded-full bg-blue-500 px-6 text-sm font-bold text-white transition hover:bg-blue-400"
               onClick={() => {
+                const ep = seriesInfo?.continueWatchingEpisode
                 if (onPlay) {
-                  onPlay()
+                  if (isSeries && ep) {
+                    const seasonNum = seriesInfo?.seasons?.find((s) => s.id === ep.seasonId)?.seasonNumber || 1
+                    onPlay({
+                      ...media,
+                      episodeId: ep.id,
+                      seriesId: media.id,
+                      title: `${media.title} · S${seasonNum}:E${ep.episodeNumber} ${ep.title}`,
+                      duration: ep.duration,
+                      elapsedSeconds: ep.elapsedSeconds || 0,
+                      progress: ep.progress || 0,
+                    })
+                  } else {
+                    onPlay()
+                  }
                 } else {
                   setIsPlaying((v) => !v)
                 }
               }}
             >
               <Icon name={isPlaying ? 'pause' : 'play'} className="h-4 w-4" />
-              {isPlaying ? 'Pause' : 'Play'}
-            </button>
-            <button
-              aria-label={isFavorite ? 'Remove from My List' : 'Add to My List'}
-              className="grid h-11 w-11 place-items-center rounded-full border border-white/25 bg-white/10 text-white backdrop-blur transition hover:bg-white/20"
-              onClick={onFavorite}
-            >
-              <Icon name={isFavorite ? 'check' : 'plus'} className="h-5 w-5" />
+              {isPlaying ? 'Pause' : (isSeries && seriesInfo?.continueWatchingEpisode ? 'Watch Episode' : 'Play')}
             </button>
             <button
               aria-label={downloaded ? 'Remove download' : 'Download'}
@@ -198,7 +215,7 @@ function MediaModal({ media, profileId = 'Person', initialRating = 0, isFavorite
           {/* Tabs */}
           <div className="mt-6 border-t border-white/[0.07] pt-5">
             <div className="flex gap-6 text-xs font-semibold">
-              {['About', 'Cast', 'Trailers', 'Similar'].map((t) => (
+              {[...(isSeries ? ['Episodes'] : []), 'About', 'Trailers', 'Similar'].map((t) => (
                 <button
                   key={t}
                   onClick={() => setActiveTab(t)}
@@ -212,12 +229,85 @@ function MediaModal({ media, profileId = 'Person', initialRating = 0, isFavorite
               ))}
             </div>
 
+            {activeTab === 'Episodes' && isSeries && (
+              <div className="mt-4 space-y-3">
+                {(seriesInfo?.seasons || []).length > 0 ? (
+                  <>
+                    <div className="flex flex-wrap gap-2">
+                      {seriesInfo.seasons.map((s, idx) => (
+                        <button
+                          className={`rounded-lg border px-3 py-1.5 text-[11px] font-semibold transition ${
+                            selectedSeasonIdx === idx
+                              ? 'border-blue-500 bg-blue-500/20 text-white'
+                              : 'border-white/10 text-slate-400 hover:text-white'
+                          }`}
+                          key={s.id}
+                          onClick={() => setSelectedSeasonIdx(idx)}
+                          type="button"
+                        >
+                          Season {s.seasonNumber}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="space-y-2">
+                      {(seriesInfo.seasons[selectedSeasonIdx]?.episodes || []).map((ep) => {
+                        const seasonNum = seriesInfo.seasons[selectedSeasonIdx].seasonNumber
+                        return (
+                          <div
+                            className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.07] bg-white/[0.03] p-3"
+                            key={ep.id}
+                          >
+                            <div className="flex min-w-0 items-center gap-3">
+                              {ep.thumbnailUrl && (
+                                <img alt={ep.title} className="h-12 w-20 shrink-0 rounded-lg object-cover" src={ep.thumbnailUrl} />
+                              )}
+                              <div className="min-w-0">
+                                <p className="truncate text-xs font-bold text-white">
+                                  E{ep.episodeNumber}. {ep.title}
+                                </p>
+                                <p className="mt-0.5 line-clamp-1 text-[11px] text-slate-400">
+                                  {ep.description || ep.duration}
+                                  {ep.progress > 0 ? ` · ${ep.progress}% watched` : ''}
+                                </p>
+                              </div>
+                            </div>
+                            <button
+                              className="shrink-0 rounded-lg bg-blue-500 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-blue-400"
+                              onClick={() => onPlay?.({
+                                ...media,
+                                episodeId: ep.id,
+                                seriesId: media.id,
+                                title: `${media.title} · S${seasonNum}:E${ep.episodeNumber} ${ep.title}`,
+                                duration: ep.duration,
+                                elapsedSeconds: ep.elapsedSeconds || 0,
+                                progress: ep.progress || 0,
+                              })}
+                              type="button"
+                            >
+                              Play
+                            </button>
+                          </div>
+                        )
+                      })}
+                      {(seriesInfo.seasons[selectedSeasonIdx]?.episodes || []).length === 0 && (
+                        <p className="text-xs text-slate-500">No episodes uploaded in this season yet.</p>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <p className="text-xs text-slate-500">No seasons or episodes published for this series yet.</p>
+                )}
+              </div>
+            )}
+
             {activeTab === 'About' && (
               <div className="mt-4 grid gap-2 text-xs text-slate-400 sm:grid-cols-2">
                 <p><span className="text-slate-500">Genre:</span> {media.genre}</p>
                 <p><span className="text-slate-500">Release Year:</span> {media.year}</p>
-                <p><span className="text-slate-500">Audio:</span> {media.languages?.join(', ') || 'English'}</p>
+                <p><span className="text-slate-500">Audio:</span> {media.languages?.join(', ') || media.originalLanguage || 'English'}</p>
                 <p><span className="text-slate-500">Duration:</span> {media.duration}</p>
+                {media.country && <p><span className="text-slate-500">Country:</span> {media.country}</p>}
+                {media.ageRating && <p><span className="text-slate-500">Age Rating:</span> {media.ageRating}</p>}
               </div>
             )}
 
@@ -239,11 +329,19 @@ function MediaModal({ media, profileId = 'Person', initialRating = 0, isFavorite
 
             {activeTab === 'Trailers' && (
               <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                {(details?.trailers || []).map((tr) => (
+                {(details?.trailers || []).length > 0 ? (details.trailers.map((tr) => (
                   <button
                     className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-white/[0.03] p-3 text-left transition hover:border-blue-500/40"
                     key={tr.id}
-                    onClick={() => onPlay?.()}
+                    onClick={() => onPlay?.(tr.trailerUrl
+                      ? {
+                          ...media,
+                          title: tr.title || `${media.title} — Trailer`,
+                          duration: tr.duration || 'Trailer',
+                          liveStreamUrl: tr.trailerUrl,
+                          isTrailer: true,
+                        }
+                      : undefined)}
                     type="button"
                   >
                     <div>
@@ -252,13 +350,15 @@ function MediaModal({ media, profileId = 'Person', initialRating = 0, isFavorite
                     </div>
                     <Icon name="play" className="h-4 w-4 text-blue-400" />
                   </button>
-                ))}
+                ))) : (
+                  <p className="text-xs text-slate-500 sm:col-span-2">No trailers uploaded yet.</p>
+                )}
               </div>
             )}
 
             {activeTab === 'Similar' && (
               <div className="mt-4 grid gap-3 sm:grid-cols-3">
-                {(details?.similar || []).map((sim) => (
+                {(details?.similar || []).length > 0 ? (details.similar.map((sim) => (
                   <button
                     className="flex items-center gap-2.5 rounded-xl border border-white/[0.06] bg-white/[0.03] p-2 text-left transition hover:border-white/25"
                     key={sim.id}
@@ -271,7 +371,9 @@ function MediaModal({ media, profileId = 'Person', initialRating = 0, isFavorite
                       <p className="text-[10px] text-slate-500">{sim.genre} · {sim.year}</p>
                     </div>
                   </button>
-                ))}
+                ))) : (
+                  <p className="text-xs text-slate-500 sm:col-span-3">No similar titles found.</p>
+                )}
               </div>
             )}
           </div>

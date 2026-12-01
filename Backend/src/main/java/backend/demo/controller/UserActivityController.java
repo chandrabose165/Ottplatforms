@@ -90,7 +90,32 @@ public class UserActivityController {
             @PathVariable String mediaId,
             @PathVariable String assetPath) {
         SecurityUtils.requireUserId();
-        Resource resource = activityService.loadHlsAsset(mediaId, assetPath);
+        Resource resource = activityService.loadHlsAsset(mediaId, assetPath, SecurityUtils.isAdmin());
+        return buildHlsResponse(resource, assetPath);
+    }
+
+    @GetMapping("/media-assets/{mediaId}/poster/{filename}")
+    public ResponseEntity<Resource> getPosterAsset(
+            @PathVariable String mediaId,
+            @PathVariable String filename) {
+        return serveMediaAssetFile(mediaId, "poster", filename);
+    }
+
+    @GetMapping("/media-assets/{mediaId}/backdrop/{filename}")
+    public ResponseEntity<Resource> getBackdropAsset(
+            @PathVariable String mediaId,
+            @PathVariable String filename) {
+        return serveMediaAssetFile(mediaId, "backdrop", filename);
+    }
+
+    @GetMapping("/media-assets/{mediaId}/trailer/{filename}")
+    public ResponseEntity<Resource> getTrailerAsset(
+            @PathVariable String mediaId,
+            @PathVariable String filename) {
+        return serveMediaAssetFile(mediaId, "trailer", filename);
+    }
+
+    public static ResponseEntity<Resource> buildHlsResponse(Resource resource, String assetPath) {
         String lower = assetPath.toLowerCase(Locale.ROOT);
         MediaType contentType;
         if (lower.endsWith(".m3u8")) {
@@ -109,14 +134,23 @@ public class UserActivityController {
                 .body(resource);
     }
 
-    @GetMapping("/media-assets/{mediaId}/poster/{filename}")
-    public ResponseEntity<Resource> getPosterAsset(
-            @PathVariable String mediaId,
-            @PathVariable String filename) {
-        Resource resource = activityService.loadPosterAsset(mediaId, filename);
+    private ResponseEntity<Resource> serveMediaAssetFile(String mediaId, String kind, String filename) {
+        Resource resource = activityService.loadMediaAsset(mediaId, kind, filename);
         String lower = filename.toLowerCase(Locale.ROOT);
-        MediaType type = lower.endsWith(".png") ? MediaType.IMAGE_PNG
-                : (lower.endsWith(".webp") ? MediaType.parseMediaType("image/webp") : MediaType.IMAGE_JPEG);
+        MediaType type;
+        if (lower.endsWith(".png")) {
+            type = MediaType.IMAGE_PNG;
+        } else if (lower.endsWith(".webp")) {
+            type = MediaType.parseMediaType("image/webp");
+        } else if (lower.endsWith(".mp4") || lower.endsWith(".m4v")) {
+            type = MediaType.parseMediaType("video/mp4");
+        } else if (lower.endsWith(".webm")) {
+            type = MediaType.parseMediaType("video/webm");
+        } else if (lower.endsWith(".mov")) {
+            type = MediaType.parseMediaType("video/quicktime");
+        } else {
+            type = MediaType.IMAGE_JPEG;
+        }
         return ResponseEntity.ok()
                 .contentType(type)
                 .body(resource);

@@ -160,7 +160,10 @@ export function ParentalControlsView() {
     kidsModeLocked: false,
     restrictedGenres: [],
   })
+  const [serverPinLocked, setServerPinLocked] = useState(false)
+  const [currentPin, setCurrentPin] = useState('')
   const [saved, setSaved] = useState(false)
+  const [saveError, setSaveError] = useState('')
 
   useEffect(() => {
     if (!getAuthToken()) return undefined
@@ -169,6 +172,7 @@ export function ParentalControlsView() {
       .then((res) => {
         if (!cancelled && res) {
           setControls((prev) => ({ ...prev, ...res }))
+          setServerPinLocked(Boolean(res.pinEnabled))
         }
       })
       .catch(() => {})
@@ -177,13 +181,22 @@ export function ParentalControlsView() {
 
   async function saveControls(e) {
     e.preventDefault()
+    setSaved(false)
+    setSaveError('')
     try {
-      const updated = await cineflickApi.updateParentalControls(controls)
-      if (updated) setControls((prev) => ({ ...prev, ...updated }))
-    } catch {
-      // ignore if offline
+      const updated = await cineflickApi.updateParentalControls({
+        ...controls,
+        currentPin: serverPinLocked ? currentPin : undefined,
+      })
+      if (updated) {
+        setControls((prev) => ({ ...prev, ...updated }))
+        setServerPinLocked(Boolean(updated.pinEnabled))
+        setCurrentPin('')
+        setSaved(true)
+      }
+    } catch (err) {
+      setSaveError(err?.message || 'Unable to update parental controls')
     }
-    setSaved(true)
   }
 
   return (
@@ -200,6 +213,21 @@ export function ParentalControlsView() {
           type="checkbox"
         />
       </label>
+
+      {serverPinLocked && (
+        <label className="block text-xs font-semibold text-amber-300">
+          Current PIN (required to update locked settings)
+          <input
+            className="mt-1.5 h-10 w-full rounded-xl border border-amber-500/30 bg-white/[0.05] px-3 text-sm text-white outline-none"
+            maxLength={6}
+            onChange={(e) => { setCurrentPin(e.target.value); setSaved(false) }}
+            placeholder="Enter current PIN"
+            required
+            type="password"
+            value={currentPin}
+          />
+        </label>
+      )}
 
       {controls.pinEnabled && (
         <label className="block text-xs font-semibold text-slate-300">
@@ -244,6 +272,7 @@ export function ParentalControlsView() {
           Save Parental Controls
         </button>
         {saved && <span className="text-xs text-green-400">Saved</span>}
+        {saveError && <span className="text-xs text-red-400">{saveError}</span>}
       </div>
     </form>
   )

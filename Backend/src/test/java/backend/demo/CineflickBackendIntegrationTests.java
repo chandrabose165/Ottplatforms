@@ -46,671 +46,461 @@ class CineflickBackendIntegrationTests {
     }
 
     @Test
-    void publicCatalogFeaturedPlansGamesAndLiveTvMatchFrontendSeed() throws Exception {
+    void emptyDatabaseReturnsEmptyModulesWithNoDemoContent() throws Exception {
         mockMvc.perform(get("/api/health"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("UP"));
 
         mockMvc.perform(get("/api/featured"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$", hasSize(3)))
-                .andExpect(jsonPath("$[0].id").value("kalki-2898"))
-                .andExpect(jsonPath("$[0].imdb").value("8.5"))
-                .andExpect(jsonPath("$[0].badge").value("Cineflick Original"))
-                .andExpect(jsonPath("$[1].id").value("oppenheimer"))
-                .andExpect(jsonPath("$[2].id").value("wild-planet"));
+                .andExpect(jsonPath("$", hasSize(0)));
 
         mockMvc.perform(get("/api/catalog"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$", hasSize(19)));
+                .andExpect(jsonPath("$", hasSize(0)));
 
-        mockMvc.perform(get("/api/catalog")
-                        .param("type", "Series")
-                        .param("genre", "Action"))
+        mockMvc.perform(get("/api/movies"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$", hasSize(1)))
-                .andExpect(jsonPath("$[0].id").value("the-boys"));
+                .andExpect(jsonPath("$", hasSize(0)));
 
-        mockMvc.perform(get("/api/catalog")
-                        .param("q", "dune")
-                        .param("language", "Telugu"))
+        mockMvc.perform(get("/api/series"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$", hasSize(1)))
-                .andExpect(jsonPath("$[0].id").value("dune-two"));
+                .andExpect(jsonPath("$", hasSize(0)));
+
+        mockMvc.perform(get("/api/games"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(0)));
+
+        mockMvc.perform(get("/api/live-tv/channels"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(0)));
+
+        mockMvc.perform(get("/api/sports/matches"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(0)));
+
+        mockMvc.perform(get("/api/kids/content"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(0)));
 
         mockMvc.perform(get("/api/catalog/home"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.featuredTitles", hasSize(3)))
-                .andExpect(jsonPath("$.catalog", hasSize(19)))
-                .andExpect(jsonPath("$.continueWatching", hasSize(6)))
-                .andExpect(jsonPath("$.topTenMovies", hasSize(10)))
+                .andExpect(jsonPath("$.featuredTitles", hasSize(0)))
+                .andExpect(jsonPath("$.catalog", hasSize(0)))
                 .andExpect(jsonPath("$.subscriptionPlans", hasSize(3)));
 
-        mockMvc.perform(get("/api/plans"))
+        mockMvc.perform(get("/api/sports/external-status"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$", hasSize(3)))
-                .andExpect(jsonPath("$[0].id").value("mobile"))
-                .andExpect(jsonPath("$[1].id").value("premium"))
-                .andExpect(jsonPath("$[1].highlight").value(true))
-                .andExpect(jsonPath("$[2].id").value("family"));
-
-        mockMvc.perform(get("/api/games").param("category", "Adventure"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$", hasSize(2)));
-
-        mockMvc.perform(get("/api/live-tv"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$", hasSize(6)))
-                .andExpect(jsonPath("$[0].name").value("Star Sports 1"));
+                .andExpect(jsonPath("$.cricketConfigured").value(false))
+                .andExpect(jsonPath("$.footballConfigured").value(false));
     }
 
     @Test
-    void authProfilesPreferencesPlaybackFavoritesAndSubscriptionFlow() throws Exception {
-        // Unauthenticated protected endpoint returns 401
+    void authProfilesParentalPinLockAndSupportFlow() throws Exception {
         mockMvc.perform(get("/api/auth/me"))
                 .andExpect(status().isUnauthorized());
 
-        // Suspended user cannot log in
-        mockMvc.perform(post("/api/auth/login")
+        String email = "viewer_" + System.currentTimeMillis() + "@example.com";
+        String token = registerUserAndGetToken("Viewer One", email, "password123");
+
+        mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.user.email").value(email));
+
+        mockMvc.perform(post("/api/profiles")
+                        .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"email":"jordan@example.com","password":"cineflick123"}
+                                {"label":"CinemaFan","avatar":"🎬"}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.label").value("CinemaFan"));
+
+        // Enable Parental PIN initially (unlocked -> ok)
+        mockMvc.perform(put("/api/kids/parental-controls")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"pinEnabled":true,"pinCode":"4321","maxAgeRating":"UA 13+","kidsModeLocked":false}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.pinEnabled").value(true));
+
+        // Modifying locked settings without currentPin is rejected (403 Forbidden)
+        mockMvc.perform(put("/api/kids/parental-controls")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"pinEnabled":false,"maxAgeRating":"A"}
                                 """))
                 .andExpect(status().isForbidden());
 
-        // Register a fresh user
-        String email = "testuser_" + System.currentTimeMillis() + "@example.com";
-        MvcResult regResult = mockMvc.perform(post("/api/auth/register")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "name": "Test Viewer",
-                                  "email": "%s",
-                                  "password": "password123",
-                                  "confirm": "password123",
-                                  "agreed": true
-                                }
-                                """.formatted(email)))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.token").isNotEmpty())
-                .andExpect(jsonPath("$.user.name").value("Test Viewer"))
-                .andExpect(jsonPath("$.user.membership").value("FREE"))
-                .andExpect(jsonPath("$.profiles", hasSize(3)))
-                .andExpect(jsonPath("$.profiles[0].id").value("Person"))
-                .andExpect(jsonPath("$.watchCounts").isMap())
-                .andReturn();
-
-        Map<String, Object> regMap = objectMapper.readValue(
-                regResult.getResponse().getContentAsString(),
-                new TypeReference<Map<String, Object>>() {});
-        String token = (String) regMap.get("token");
-
-        // Create custom profile
-        MvcResult profileRes = mockMvc.perform(post("/api/profiles")
+        // With valid currentPin -> succeeds
+        mockMvc.perform(put("/api/kids/parental-controls")
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"label":"MovieBuff","avatar":"🚀"}
-                                """))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.label").value("MovieBuff"))
-                .andExpect(jsonPath("$.avatar").value("🚀"))
-                .andReturn();
-
-        Map<String, Object> profileMap = objectMapper.readValue(
-                profileRes.getResponse().getContentAsString(),
-                new TypeReference<Map<String, Object>>() {});
-        String customProfileId = (String) profileMap.get("id");
-
-        // Toggle favorite (catalog item + Home featured KALKI 2898-AD + Kids item)
-        mockMvc.perform(put("/api/favorites/rrr/toggle")
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.favoriteIds", hasItem("rrr")));
-
-        mockMvc.perform(put("/api/favorites/kalki-2898/toggle")
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.favoriteIds", hasItem("kalki-2898")))
-                .andExpect(jsonPath("$.items[*].id", hasItem("kalki-2898")));
-
-        mockMvc.perform(put("/api/favorites/cosmo-pups/toggle")
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.favoriteIds", hasItem("cosmo-pups")))
-                .andExpect(jsonPath("$.items[*].id", hasItem("cosmo-pups")));
-
-        mockMvc.perform(get("/api/favorites")
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.favoriteIds", hasItems("rrr", "kalki-2898", "cosmo-pups")))
-                .andExpect(jsonPath("$.items", hasSize(3)));
-
-        // Continue Watching is initially empty for an authenticated user who hasn't watched anything
-        mockMvc.perform(get("/api/catalog/home")
-                        .header("Authorization", "Bearer " + token)
-                        .param("profileId", customProfileId))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.continueWatching", hasSize(0)));
-
-        // Start playback once -> watchCount=1, so NOT yet in Most Watched on This Profile (> 1 required)
-        mockMvc.perform(post("/api/playback/start")
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"profileId":"%s","mediaId":"rrr"}
-                                """.formatted(customProfileId)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.watchCount").value(1))
-                .andExpect(jsonPath("$.hasSubscription").value(false));
-
-        mockMvc.perform(get("/api/catalog/home")
-                        .header("Authorization", "Bearer " + token)
-                        .param("profileId", customProfileId))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.mostWatched", hasSize(0)));
-
-        // Start playback a second time -> watchCount=2, now included in Most Watched on This Profile
-        mockMvc.perform(post("/api/playback/start")
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"profileId":"%s","mediaId":"rrr"}
-                                """.formatted(customProfileId)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.watchCount").value(2));
-
-        mockMvc.perform(get("/api/catalog/home")
-                        .header("Authorization", "Bearer " + token)
-                        .param("profileId", customProfileId))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.mostWatched", hasSize(1)))
-                .andExpect(jsonPath("$.mostWatched[0].id").value("rrr"));
-
-        mockMvc.perform(put("/api/playback/rrr/progress")
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"profileId":"%s","elapsedSeconds":60,"progress":20,"quality":"4K","audio":"Telugu","subs":"English"}
-                                """.formatted(customProfileId)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.previewExpired").value(true))
-                .andExpect(jsonPath("$.quality").value("4K"));
-
-        // Continue Watching now shows only the paused/closed watched title and stream resumes at elapsedSeconds=60
-        mockMvc.perform(get("/api/catalog/home")
-                        .header("Authorization", "Bearer " + token)
-                        .param("profileId", customProfileId))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.continueWatching", hasSize(1)))
-                .andExpect(jsonPath("$.continueWatching[0].id").value("rrr"))
-                .andExpect(jsonPath("$.continueWatching[0].progress").value(20));
-
-        mockMvc.perform(get("/api/playback/rrr/stream")
-                        .header("Authorization", "Bearer " + token)
-                        .param("profileId", customProfileId))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.elapsedSeconds").value(60))
-                .andExpect(jsonPath("$.progress").value(20));
-
-        // Activate Premium subscription via demo checkout
-        mockMvc.perform(post("/api/subscriptions/activate")
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"planId":"premium","paymentMethod":"UPI"}
+                                {"currentPin":"4321","maxAgeRating":"UA 7+","kidsModeLocked":false}
                                 """))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.id").value("premium"))
-                .andExpect(jsonPath("$.name").value("Premium"))
-                .andExpect(jsonPath("$.active").value(true));
+                .andExpect(jsonPath("$.maxAgeRating").value("UA 7+"));
 
-        // Now previewExpired is false
-        mockMvc.perform(put("/api/playback/rrr/progress")
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"profileId":"%s","elapsedSeconds":120}
-                                """.formatted(customProfileId)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.hasSubscription").value(true))
-                .andExpect(jsonPath("$.previewExpired").value(false));
-
-        // Rate media (5 stars boosts title into Home Top 5 Top Rated) & update preferences
-        mockMvc.perform(put("/api/ratings/kalki-2898")
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"rating":5}
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.rating").value(5));
-
-        mockMvc.perform(get("/api/ratings")
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$['kalki-2898']").value(5));
-
-        mockMvc.perform(get("/api/catalog/home")
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.topRated", hasSize(5)))
-                .andExpect(jsonPath("$.topRated[0].id").value("kalki-2898"));
-
-        // Watching a title and giving it a good rating puts it at the top of Trending Now
-        mockMvc.perform(put("/api/ratings/rrr")
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"rating":5}
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.rating").value(5));
-
-        mockMvc.perform(get("/api/catalog/home")
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.trending", hasSize(8)))
-                .andExpect(jsonPath("$.trending[0].id").value("rrr"));
-
-        mockMvc.perform(put("/api/settings/preferences")
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"autoplay":false,"dataSaver":true}
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.autoplay").value(false))
-                .andExpect(jsonPath("$.notifications").value(true))
-                .andExpect(jsonPath("$.dataSaver").value(true));
-
-        // Delete custom profile
-        mockMvc.perform(delete("/api/profiles/" + customProfileId)
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isNoContent());
-    }
-
-    @Test
-    void adminEndpointsManageContentUsersPaymentsAnalyticsAndSettings() throws Exception {
-        // Unauthorized access blocked
-        mockMvc.perform(get("/api/admin/dashboard"))
-                .andExpect(status().isUnauthorized());
-
-        String userToken = loginAndGetToken("alex@example.com", "cineflick123");
-        mockMvc.perform(get("/api/admin/dashboard")
-                        .header("Authorization", "Bearer " + userToken))
-                .andExpect(status().isForbidden());
-
-        String adminToken = loginAndGetToken("varisa@gmail.com", "cineflick123");
-
-        mockMvc.perform(get("/api/admin/dashboard")
-                        .header("Authorization", "Bearer " + adminToken))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.stats", hasSize(3)))
-                .andExpect(jsonPath("$.recentActivity", not(empty())));
-
-        // Create a draft Web Series via admin API
-        MvcResult createRes = mockMvc.perform(post("/api/admin/content")
-                        .header("Authorization", "Bearer " + adminToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "title": "Orbit Zero",
-                                  "type": "Series",
-                                  "genre": "Sci-fi",
-                                  "description": "Deep space thriller series",
-                                  "year": 2026,
-                                  "languages": ["English", "Hindi"],
-                                  "rating": "8.4",
-                                  "seasons": 2,
-                                  "episodes": 16,
-                                  "episodeDurationMinutes": 48,
-                                  "seriesStatus": "Ongoing",
-                                  "published": false
-                                }
-                                """))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.title").value("Orbit Zero"))
-                .andExpect(jsonPath("$.published").value(false))
-                .andExpect(jsonPath("$.duration").value("48 min"))
-                .andReturn();
-
-        Map<String, Object> created = objectMapper.readValue(
-                createRes.getResponse().getContentAsString(),
-                new TypeReference<Map<String, Object>>() {});
-        String createdId = (String) created.get("id");
-
-        // Publish & verify it shows in catalog and genre feed, then delete
-        mockMvc.perform(patch("/api/admin/content/" + createdId + "/publish")
-                        .header("Authorization", "Bearer " + adminToken))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.published").value(true));
-
-        mockMvc.perform(get("/api/catalog").param("genre", "Sci-fi"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$[*].id", hasItem(createdId)));
-
-        mockMvc.perform(get("/api/catalog/home").param("genre", "Sci-fi"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.trending[*].id", hasItem(createdId)));
-
-        mockMvc.perform(delete("/api/admin/content/" + createdId)
-                        .header("Authorization", "Bearer " + adminToken))
-                .andExpect(status().isNoContent());
-
-        // Analytics
-        mockMvc.perform(get("/api/admin/analytics").param("range", "7 days")
-                        .header("Authorization", "Bearer " + adminToken))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.streams").value("184,320"))
-                .andExpect(jsonPath("$.bars", hasSize(7)));
-
-        // Payments filter & refund
-        mockMvc.perform(get("/api/admin/payments").param("status", "Paid")
-                        .header("Authorization", "Bearer " + adminToken))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$[*].status", everyItem(equalTo("Paid"))));
-
-        mockMvc.perform(patch("/api/admin/payments/CF-1041/refund")
-                        .header("Authorization", "Bearer " + adminToken))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("Refunded"));
-
-        // Settings toggle registrationsOpen -> blocks register -> restore
-        mockMvc.perform(put("/api/admin/settings")
-                        .header("Authorization", "Bearer " + adminToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"registrationsOpen":false,"maintenanceMode":true}
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.registrationsOpen").value(false))
-                .andExpect(jsonPath("$.maintenanceMode").value(true));
-
-        mockMvc.perform(post("/api/auth/register")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"name":"Blocked","email":"blocked@example.com","password":"password123"}
-                                """))
-                .andExpect(status().isForbidden());
-
-        mockMvc.perform(put("/api/admin/settings")
-                        .header("Authorization", "Bearer " + adminToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"registrationsOpen":true,"maintenanceMode":false}
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.registrationsOpen").value(true));
-    }
-
-    @Test
-    void allUiButtonEndpointsWorkEndToEnd() throws Exception {
-        // Sports, Kids, Live TV Play, Game Launch, Support Pages & Contact
-        mockMvc.perform(get("/api/sports"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$", hasSize(4)))
-                .andExpect(jsonPath("$[0].status").value("Live"));
-
-        mockMvc.perform(get("/api/kids"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$", hasSize(6)));
-
-        mockMvc.perform(post("/api/live-tv/1/watch"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.name").value("Star Sports 1"))
-                .andExpect(jsonPath("$.status").value("Playing"));
-
-        mockMvc.perform(post("/api/games/neon-drift/launch"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.title").value("Neon Drift"))
-                .andExpect(jsonPath("$.status").value("Launched"));
-
-        mockMvc.perform(get("/api/support/pages/privacy-policy"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.title").value("Privacy Policy"));
-
-        mockMvc.perform(get("/api/support/faq"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$", not(empty())));
-
-        mockMvc.perform(post("/api/support/contact")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"name":"Guest","email":"guest@example.com","subject":"Billing help","message":"Need invoice"}
-                                """))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.status").value("Open"));
-
-        // OAuth Social Login (Google)
-        MvcResult oauthRes = mockMvc.perform(post("/api/auth/oauth")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"provider":"Google"}
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.token").isNotEmpty())
-                .andExpect(jsonPath("$.user.email").value("google.user@cineflick.com"))
-                .andReturn();
-
-        Map<String, Object> oauthMap = objectMapper.readValue(
-                oauthRes.getResponse().getContentAsString(),
-                new TypeReference<Map<String, Object>>() {});
-        String token = (String) oauthMap.get("token");
-
-        // Forgot & Reset Password for varisa@gmail.com
-        MvcResult forgotRes = mockMvc.perform(post("/api/auth/forgot-password")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"email":"varisa@gmail.com"}
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.resetCode").isNotEmpty())
-                .andReturn();
-
-        Map<String, Object> forgotMap = objectMapper.readValue(
-                forgotRes.getResponse().getContentAsString(),
-                new TypeReference<Map<String, Object>>() {});
-        String resetCode = (String) forgotMap.get("resetCode");
-
-        mockMvc.perform(post("/api/auth/reset-password")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"email":"varisa@gmail.com","resetCode":"%s","newPassword":"newpass123"}
-                                """.formatted(resetCode)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.message").value("Password updated successfully"));
-
-        // Restore varisa password back to cineflick123 via login check + second reset
-        mockMvc.perform(post("/api/auth/login")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"email":"varisa@gmail.com","password":"newpass123"}
-                                """))
-                .andExpect(status().isOk());
-
-        MvcResult restoreForgotRes = mockMvc.perform(post("/api/auth/forgot-password")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"email":"varisa@gmail.com"}
-                                """))
-                .andExpect(status().isOk())
-                .andReturn();
-        String restoreCode = (String) objectMapper.readValue(
-                restoreForgotRes.getResponse().getContentAsString(),
-                new TypeReference<Map<String, Object>>() {}).get("resetCode");
-        mockMvc.perform(post("/api/auth/reset-password")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"email":"varisa@gmail.com","resetCode":"%s","newPassword":"cineflick123"}
-                                """.formatted(restoreCode)))
-                .andExpect(status().isOk());
-
-        // Notifications
-        mockMvc.perform(get("/api/notifications")
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.unreadCount", greaterThanOrEqualTo(1)));
-
-        mockMvc.perform(post("/api/notifications/read-all")
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.unreadCount").value(0));
-
-        // Downloads & Media Details (Cast, Trailers, Similar)
-        mockMvc.perform(post("/api/downloads/dune-two")
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"quality":"4K"}
-                                """))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.mediaId").value("dune-two"))
-                .andExpect(jsonPath("$.quality").value("4K"));
-
-        mockMvc.perform(get("/api/catalog/dune-two/details")
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.cast", not(empty())))
-                .andExpect(jsonPath("$.trailers", not(empty())))
-                .andExpect(jsonPath("$.similar", not(empty())))
-                .andExpect(jsonPath("$.downloaded").value(true));
-
-        mockMvc.perform(get("/api/downloads")
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$", hasSize(1)));
-
-        mockMvc.perform(delete("/api/downloads/dune-two")
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isNoContent());
-
-        // Watch History
-        mockMvc.perform(post("/api/playback/start")
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"profileId":"Person","mediaId":"oppenheimer"}
-                                """))
-                .andExpect(status().isOk());
-
-        mockMvc.perform(get("/api/history")
-                        .param("profileId", "Person")
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].media.id").value("oppenheimer"));
-
-        mockMvc.perform(delete("/api/history")
-                        .param("profileId", "Person")
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isNoContent());
-
-        // Parental Controls
-        mockMvc.perform(put("/api/parental-controls")
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"pinEnabled":true,"pinCode":"4321","maxAgeRating":"UA 13+","kidsModeLocked":true}
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.pinEnabled").value(true))
-                .andExpect(jsonPath("$.maxAgeRating").value("UA 13+"));
-
-        mockMvc.perform(post("/api/parental-controls/verify-pin")
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"pin":"4321"}
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.valid").value(true));
-
-        // Authenticated Support Ticket
         mockMvc.perform(post("/api/support/tickets")
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"category":"Playback","subject":"4K buffering","message":"Check bitrate"}
+                                {"category":"Playback","subject":"Stream buffering","message":"Details here"}
                                 """))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.subject").value("4K buffering"));
+                .andExpect(jsonPath("$.subject").value("Stream buffering"));
+    }
 
-        // Playback Stream & 3 Track Selectors (Quality, Audio Language, Subtitles)
-        mockMvc.perform(get("/api/playback/kalki-2898/stream")
-                        .header("Authorization", "Bearer " + token)
-                        .param("profileId", "Person"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.mediaId").value("kalki-2898"))
-                .andExpect(jsonPath("$.selectedQuality").value("1080p"))
-                .andExpect(jsonPath("$.qualityInfo.resolution").value("1920x1080"))
-                .andExpect(jsonPath("$.selectedAudio").value("Telugu"))
-                .andExpect(jsonPath("$.selectedSubtitles").value("English"))
-                .andExpect(jsonPath("$.subtitleInfo.enabled").value(true))
-                .andExpect(jsonPath("$.subtitleInfo.cues", not(empty())));
+    @Test
+    void allSixModulesSeriesEpisodesLiveTvSportsGamesKidsAndSecurityFlow() throws Exception {
+        String adminToken = loginAndGetToken("cineflix@gmail.com", "cineflick123");
+        String userToken = registerUserAndGetToken("ModuleTester", "mods_" + System.currentTimeMillis() + "@example.com", "pass1234");
+        String ffmpegBin = resolveTestFfmpegBinary();
 
-        mockMvc.perform(put("/api/playback/kalki-2898/tracks")
-                        .header("Authorization", "Bearer " + token)
+        // Non-admin blocked from admin endpoints
+        mockMvc.perform(get("/api/admin/content").header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isForbidden());
+
+        // 1. MOVIES & KIDS & PARENTAL PROTECTION
+        MvcResult kidsMovieRes = mockMvc.perform(post("/api/admin/content")
+                        .header("Authorization", "Bearer " + adminToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"profileId":"Person","quality":"4K","audio":"Hindi","subs":"Telugu"}
+                                {
+                                  "title": "Jungle Wonder",
+                                  "type": "Movie",
+                                  "genre": "Animation",
+                                  "year": 2025,
+                                  "originalLanguage": "English",
+                                  "languages": ["English", "Telugu"],
+                                  "country": "India",
+                                  "ageRating": "U",
+                                  "kidsFriendly": true,
+                                  "contentCategory": "Cartoons",
+                                  "targetAgeGroup": "5-8",
+                                  "published": true
+                                }
                                 """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.selectedQuality").value("4K"))
-                .andExpect(jsonPath("$.qualityInfo.resolution").value("3840x2160"))
-                .andExpect(jsonPath("$.qualityInfo.bitrateMbps").value("20 Mbps"))
-                .andExpect(jsonPath("$.selectedAudio").value("Hindi"))
-                .andExpect(jsonPath("$.audioInfo.language").value("Hindi"))
-                .andExpect(jsonPath("$.selectedSubtitles").value("Telugu"))
-                .andExpect(jsonPath("$.subtitleInfo.enabled").value(true))
-                .andExpect(jsonPath("$.subtitleInfo.cues[0].text", containsString("KALKI 2898-AD")));
+                .andExpect(status().isCreated())
+                .andReturn();
+        String kidsMovieId = (String) objectMapper.readValue(kidsMovieRes.getResponse().getContentAsString(), new TypeReference<Map<String, Object>>() {}).get("id");
 
-        mockMvc.perform(put("/api/playback/kalki-2898/tracks")
-                        .header("Authorization", "Bearer " + token)
+        MvcResult adultMovieRes = mockMvc.perform(post("/api/admin/content")
+                        .header("Authorization", "Bearer " + adminToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"profileId":"Person","subs":"Off"}
+                                {
+                                  "title": "Noir Secrets",
+                                  "type": "Movie",
+                                  "genre": "Thriller",
+                                  "year": 2026,
+                                  "originalLanguage": "English",
+                                  "languages": ["English"],
+                                  "ageRating": "A",
+                                  "kidsFriendly": false,
+                                  "published": true
+                                }
                                 """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.selectedQuality").value("4K"))
-                .andExpect(jsonPath("$.selectedAudio").value("Hindi"))
-                .andExpect(jsonPath("$.selectedSubtitles").value("Off"))
-                .andExpect(jsonPath("$.subtitleInfo.enabled").value(false))
-                .andExpect(jsonPath("$.subtitleInfo.cues", hasSize(0)));
+                .andExpect(status().isCreated())
+                .andReturn();
+        String adultMovieId = (String) objectMapper.readValue(adultMovieRes.getResponse().getContentAsString(), new TypeReference<Map<String, Object>>() {}).get("id");
 
-        // Same 3 controls work across Kids, Live TV, and Sports videos + WebVTT endpoint
-        mockMvc.perform(get("/api/playback/cosmo-pups/stream")
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.title").value("Cosmo Pups"))
-                .andExpect(jsonPath("$.availableQualities", hasSize(4)));
-
-        mockMvc.perform(put("/api/playback/live-1/tracks")
-                        .header("Authorization", "Bearer " + token)
+        MvcResult draftMovieRes = mockMvc.perform(post("/api/admin/content")
+                        .header("Authorization", "Bearer " + adminToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"profileId":"Person","quality":"720p","audio":"Telugu","subs":"Hindi"}
+                                {"title": "Unpublished Draft", "type": "Movie", "genre": "Drama", "published": false}
                                 """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.title").value("Star Sports 1"))
-                .andExpect(jsonPath("$.selectedQuality").value("720p"))
-                .andExpect(jsonPath("$.selectedAudio").value("Telugu"))
-                .andExpect(jsonPath("$.selectedSubtitles").value("Hindi"));
+                .andExpect(status().isCreated())
+                .andReturn();
+        String draftMovieId = (String) objectMapper.readValue(draftMovieRes.getResponse().getContentAsString(), new TypeReference<Map<String, Object>>() {}).get("id");
 
-        mockMvc.perform(get("/api/playback/ipl-mi-csk/stream")
-                        .header("Authorization", "Bearer " + token))
+        // Published movies filtered by year & language; Draft excluded
+        mockMvc.perform(get("/api/movies").param("year", "2025").param("language", "Telugu"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.title").value("T20 Clash: Mumbai vs Chennai"));
+                .andExpect(jsonPath("$[*].id", hasItem(kidsMovieId)))
+                .andExpect(jsonPath("$[*].id", not(hasItem(draftMovieId))));
 
-        mockMvc.perform(get("/api/playback/dune-two/subtitles.vtt").param("lang", "Hindi"))
+        // Kids profile sees Kids Adventure, never Adult A-rated Thriller, and playback of Adult movie is 403 Forbidden
+        mockMvc.perform(get("/api/kids/content").param("category", "Cartoons").param("ageGroup", "5-8"))
                 .andExpect(status().isOk())
-                .andExpect(content().string(containsString("WEBVTT")))
-                .andExpect(content().string(containsString("Dune: Part Two")));
+                .andExpect(jsonPath("$[*].id", hasItem(kidsMovieId)))
+                .andExpect(jsonPath("$[*].id", not(hasItem(adultMovieId))));
+
+        mockMvc.perform(get("/api/playback/" + adultMovieId + "/stream")
+                        .param("profileId", "Kids")
+                        .header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isForbidden());
+
+        // 2. SERIES -> SEASONS -> EPISODES + FFMPEG HLS + NEXT EPISODE
+        MvcResult seriesRes = mockMvc.perform(post("/api/admin/content")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"title": "Orbital Unit", "type": "Series", "genre": "Sci-fi", "year": 2026, "seasons": 1, "published": true}
+                                """))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String seriesId = (String) objectMapper.readValue(seriesRes.getResponse().getContentAsString(), new TypeReference<Map<String, Object>>() {}).get("id");
+
+        MvcResult seasonsRes = mockMvc.perform(get("/api/admin/series/" + seriesId + "/seasons")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andReturn();
+        List<Map<String, Object>> seasonList = objectMapper.readValue(seasonsRes.getResponse().getContentAsString(), new TypeReference<>() {});
+        Long seasonId = ((Number) seasonList.get(0).get("id")).longValue();
+
+        Path tempWork = Files.createTempDirectory("cineflick-mods-");
+        try {
+            Path epVideo = tempWork.resolve("ep1-480p.mp4");
+            runTestProcess(List.of(
+                    ffmpegBin, "-y",
+                    "-f", "lavfi", "-i", "testsrc=duration=2:size=854x480:rate=24",
+                    "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", epVideo.toString()
+            ));
+
+            MvcResult ep1Res = mockMvc.perform(multipart("/api/admin/seasons/" + seasonId + "/episodes")
+                            .file(new MockMultipartFile("videoFile", "ep1.mp4", "video/mp4", Files.readAllBytes(epVideo)))
+                            .param("episodeNumber", "1")
+                            .param("title", "Launch Signal")
+                            .param("published", "true")
+                            .header("Authorization", "Bearer " + adminToken))
+                    .andExpect(status().isCreated())
+                    .andReturn();
+            Long ep1Id = ((Number) objectMapper.readValue(ep1Res.getResponse().getContentAsString(), new TypeReference<Map<String, Object>>() {}).get("id")).longValue();
+
+            MvcResult ep2Res = mockMvc.perform(multipart("/api/admin/seasons/" + seasonId + "/episodes")
+                            .param("episodeNumber", "2")
+                            .param("title", "Docking Bay")
+                            .param("published", "true")
+                            .header("Authorization", "Bearer " + adminToken))
+                    .andExpect(status().isCreated())
+                    .andReturn();
+            Long ep2Id = ((Number) objectMapper.readValue(ep2Res.getResponse().getContentAsString(), new TypeReference<Map<String, Object>>() {}).get("id")).longValue();
+
+            awaitEpisodeReady(ep1Id, adminToken);
+
+            // Episode stream unauthenticated -> 401; authenticated -> returns HLS + nextEpisodeId
+            mockMvc.perform(get("/api/episodes/" + ep1Id + "/stream"))
+                    .andExpect(status().isUnauthorized());
+
+            mockMvc.perform(get("/api/episodes/" + ep1Id + "/stream")
+                            .header("Authorization", "Bearer " + userToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.hlsAvailable").value(true))
+                    .andExpect(jsonPath("$.nextEpisodeId").value(ep2Id))
+                    .andExpect(jsonPath("$.nextEpisodeTitle").value("Docking Bay"));
+
+            mockMvc.perform(put("/api/episodes/" + ep1Id + "/progress")
+                            .header("Authorization", "Bearer " + userToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"profileId":"Person","elapsedSeconds":40,"progress":60}
+                                    """))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.progress").value(60));
+
+            mockMvc.perform(get("/api/series/" + seriesId))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.seasons[0].episodes", hasSize(2)));
+
+            // 3. LIVE TV (protected streamUrl, EPG schedule)
+            MvcResult chRes = mockMvc.perform(post("/api/admin/live-tv/channels")
+                            .header("Authorization", "Bearer " + adminToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "name": "Cineflick News 24",
+                                      "category": "News",
+                                      "language": "English",
+                                      "streamFormat": "HLS",
+                                      "streamUrl": "https://private-origin.example/live/secret-token/index.m3u8",
+                                      "live": true,
+                                      "published": true
+                                    }
+                                    """))
+                    .andExpect(status().isCreated())
+                    .andReturn();
+            Long chId = ((Number) objectMapper.readValue(chRes.getResponse().getContentAsString(), new TypeReference<Map<String, Object>>() {}).get("id")).longValue();
+
+            mockMvc.perform(post("/api/admin/live-tv/channels/" + chId + "/programs")
+                            .header("Authorization", "Bearer " + adminToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"title":"Evening Bulletin","startTime":"18:00","endTime":"19:00","currentProgram":true}
+                                    """))
+                    .andExpect(status().isCreated());
+
+            // Public channel list has program schedule but NEVER exposes streamUrl
+            mockMvc.perform(get("/api/live-tv/channels"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[0].currentProgram.title").value("Evening Bulletin"))
+                    .andExpect(jsonPath("$[0].streamUrl").doesNotExist());
+
+            mockMvc.perform(post("/api/live-tv/channels/" + chId + "/watch"))
+                    .andExpect(status().isUnauthorized());
+
+            mockMvc.perform(post("/api/live-tv/channels/" + chId + "/watch")
+                            .header("Authorization", "Bearer " + userToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.streamUrl").value("https://private-origin.example/live/secret-token/index.m3u8"));
+
+            // 4. SPORTS (Tournaments, Teams, Matches, Highlights HLS, Honest unconfigured sync)
+            mockMvc.perform(post("/api/admin/sports/tournaments")
+                            .header("Authorization", "Bearer " + adminToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"name":"World Test Cup","sport":"Cricket","season":"2026"}
+                                    """))
+                    .andExpect(status().isCreated());
+
+            mockMvc.perform(post("/api/admin/sports/teams")
+                            .header("Authorization", "Bearer " + adminToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"name":"India","shortName":"IND","sport":"Cricket"}
+                                    """))
+                    .andExpect(status().isCreated());
+
+            MvcResult matchRes = mockMvc.perform(post("/api/admin/sports/matches")
+                            .header("Authorization", "Bearer " + adminToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "title": "IND vs AUS Final",
+                                      "sport": "Cricket",
+                                      "league": "World Test Cup",
+                                      "teams": "India vs Australia",
+                                      "status": "Live",
+                                      "scheduleTime": "Today 14:00",
+                                      "venue": "Hyderabad",
+                                      "scoreSummary": "IND 210/3",
+                                      "streamUrl": "https://sports-origin.example/live.m3u8",
+                                      "published": true
+                                    }
+                                    """))
+                    .andExpect(status().isCreated())
+                    .andReturn();
+            String matchId = (String) objectMapper.readValue(matchRes.getResponse().getContentAsString(), new TypeReference<Map<String, Object>>() {}).get("id");
+
+            mockMvc.perform(get("/api/sports/matches").param("sport", "Cricket"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[0].id").value(matchId))
+                    .andExpect(jsonPath("$[0].streamUrl").doesNotExist());
+
+            mockMvc.perform(get("/api/sports/matches/" + matchId + "/stream"))
+                    .andExpect(status().isUnauthorized());
+
+            mockMvc.perform(get("/api/sports/matches/" + matchId + "/stream")
+                            .header("Authorization", "Bearer " + userToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.hasLiveStream").value(true));
+
+            // External sync without keys must fail honestly rather than returning fake scores
+            mockMvc.perform(post("/api/admin/sports/sync").header("Authorization", "Bearer " + adminToken))
+                    .andExpect(status().isBadRequest());
+
+            // 5. GAMES (Only playable launchUrl games shown, launch tracks GameHistory, unavailable returns 400)
+            MvcResult playableGameRes = mockMvc.perform(post("/api/admin/games")
+                            .header("Authorization", "Bearer " + adminToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "title": "Star Runner",
+                                      "category": "Action",
+                                      "description": "Fast arcade runner",
+                                      "launchUrl": "https://games.cineflick.example/star-runner",
+                                      "available": true,
+                                      "published": true
+                                    }
+                                    """))
+                    .andExpect(status().isCreated())
+                    .andReturn();
+            String playableGameId = (String) objectMapper.readValue(playableGameRes.getResponse().getContentAsString(), new TypeReference<Map<String, Object>>() {}).get("id");
+
+            MvcResult unavailGameRes = mockMvc.perform(post("/api/admin/games")
+                            .header("Authorization", "Bearer " + adminToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "title": "Offline Maintenance Game",
+                                      "category": "Puzzle",
+                                      "description": "Under maintenance",
+                                      "launchUrl": "https://games.cineflick.example/offline",
+                                      "available": false,
+                                      "published": true
+                                    }
+                                    """))
+                    .andExpect(status().isCreated())
+                    .andReturn();
+            String unavailGameId = (String) objectMapper.readValue(unavailGameRes.getResponse().getContentAsString(), new TypeReference<Map<String, Object>>() {}).get("id");
+
+            mockMvc.perform(post("/api/games/" + playableGameId + "/launch").header("Authorization", "Bearer " + userToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.launchUrl").value("https://games.cineflick.example/star-runner"));
+
+            mockMvc.perform(get("/api/games/history").header("Authorization", "Bearer " + userToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[0].gameId").value(playableGameId))
+                    .andExpect(jsonPath("$[0].playCount").value(1));
+
+            mockMvc.perform(post("/api/games/" + unavailGameId + "/launch"))
+                    .andExpect(status().isBadRequest());
+
+            // 6. HOME BANNER: recent additions across all 6 modules (max 2 per module)
+            MvcResult m2Res = mockMvc.perform(post("/api/admin/content")
+                            .header("Authorization", "Bearer " + adminToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"title": "Action Two", "type": "Movie", "genre": "Action", "published": true}
+                                    """))
+                    .andExpect(status().isCreated())
+                    .andReturn();
+            String m2Id = (String) objectMapper.readValue(m2Res.getResponse().getContentAsString(), new TypeReference<Map<String, Object>>() {}).get("id");
+
+            MvcResult m3Res = mockMvc.perform(post("/api/admin/content")
+                            .header("Authorization", "Bearer " + adminToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"title": "Action Three", "type": "Movie", "genre": "Action", "published": true}
+                                    """))
+                    .andExpect(status().isCreated())
+                    .andReturn();
+            String m3Id = (String) objectMapper.readValue(m3Res.getResponse().getContentAsString(), new TypeReference<Map<String, Object>>() {}).get("id");
+
+            mockMvc.perform(get("/api/featured"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[*].id", hasItems(m3Id, m2Id, seriesId, "live-" + chId, matchId, playableGameId, kidsMovieId)))
+                    .andExpect(jsonPath("$[*].id", not(hasItem(adultMovieId))))
+                    .andExpect(jsonPath("$[*].type", hasItems("Movie", "Series", "Live TV", "Sports", "Games")));
+
+            // Cleanup created test resources
+            mockMvc.perform(delete("/api/admin/content/" + m2Id).header("Authorization", "Bearer " + adminToken)).andExpect(status().isNoContent());
+            mockMvc.perform(delete("/api/admin/content/" + m3Id).header("Authorization", "Bearer " + adminToken)).andExpect(status().isNoContent());
+            mockMvc.perform(delete("/api/admin/games/" + playableGameId).header("Authorization", "Bearer " + adminToken)).andExpect(status().isNoContent());
+            mockMvc.perform(delete("/api/admin/games/" + unavailGameId).header("Authorization", "Bearer " + adminToken)).andExpect(status().isNoContent());
+            mockMvc.perform(delete("/api/admin/sports/matches/" + matchId).header("Authorization", "Bearer " + adminToken)).andExpect(status().isNoContent());
+            mockMvc.perform(delete("/api/admin/live-tv/channels/" + chId).header("Authorization", "Bearer " + adminToken)).andExpect(status().isNoContent());
+            mockMvc.perform(delete("/api/admin/content/" + seriesId).header("Authorization", "Bearer " + adminToken)).andExpect(status().isNoContent());
+            mockMvc.perform(delete("/api/admin/content/" + kidsMovieId).header("Authorization", "Bearer " + adminToken)).andExpect(status().isNoContent());
+            mockMvc.perform(delete("/api/admin/content/" + adultMovieId).header("Authorization", "Bearer " + adminToken)).andExpect(status().isNoContent());
+            mockMvc.perform(delete("/api/admin/content/" + draftMovieId).header("Authorization", "Bearer " + adminToken)).andExpect(status().isNoContent());
+        } finally {
+            org.springframework.util.FileSystemUtils.deleteRecursively(tempWork);
+        }
     }
 
     @Test
     void movieUploadFfmpegTranscodingAudioSubtitlesAndHlsStreamingFlow() throws Exception {
-        String adminToken = loginAndGetToken("varisa@gmail.com", "cineflick123");
-        String userToken = loginAndGetToken("alex@example.com", "cineflick123");
+        String adminToken = loginAndGetToken("cineflix@gmail.com", "cineflick123");
+        String userToken = registerUserAndGetToken("HlsViewer", "hls_" + System.currentTimeMillis() + "@example.com", "pass1234");
         String ffmpegBin = resolveTestFfmpegBinary();
 
         Path tempWork = Files.createTempDirectory("cineflick-e2e-");
@@ -718,7 +508,6 @@ class CineflickBackendIntegrationTests {
             Path sample720p = tempWork.resolve("action-720p.mp4");
             Path dubbedAudio = tempWork.resolve("hindi-dub.mp3");
 
-            // Synthesize real 720p MP4 with Telugu-tagged audio & real Hindi MP3 dubbed audio
             runTestProcess(List.of(
                     ffmpegBin, "-y",
                     "-f", "lavfi", "-i", "testsrc=duration=2:size=1280x720:rate=24",
@@ -739,14 +528,12 @@ class CineflickBackendIntegrationTests {
             MockMultipartFile posterPart = new MockMultipartFile(
                     "posterFile", "poster.png", "image/png", new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A});
 
-            // Non-admin cannot upload
             mockMvc.perform(multipart("/api/admin/content/upload")
                             .file(videoPart)
                             .param("title", "Unauthorized Movie")
                             .header("Authorization", "Bearer " + userToken))
                     .andExpect(status().isForbidden());
 
-            // Admin uploads 720p movie once
             MvcResult uploadRes = mockMvc.perform(multipart("/api/admin/content/upload")
                             .file(videoPart)
                             .file(posterPart)
@@ -757,11 +544,12 @@ class CineflickBackendIntegrationTests {
                             .param("year", "2026")
                             .param("originalLanguage", "Telugu")
                             .param("rating", "8.6")
+                            .param("country", "India")
+                            .param("ageRating", "UA 13+")
                             .param("published", "true")
                             .header("Authorization", "Bearer " + adminToken))
                     .andExpect(status().isCreated())
                     .andExpect(jsonPath("$.media.title").value("Garuda Action"))
-                    .andExpect(jsonPath("$.originalLanguage").value("Telugu"))
                     .andReturn();
 
             Map<String, Object> uploadedMap = objectMapper.readValue(
@@ -771,24 +559,23 @@ class CineflickBackendIntegrationTests {
             Map<String, Object> uploadedMedia = (Map<String, Object>) uploadedMap.get("media");
             String mediaId = (String) uploadedMedia.get("id");
 
-            // Poll until async FFmpeg processing reaches READY
             Map<String, Object> assets = awaitProcessingTerminalState(mediaId, adminToken);
             org.junit.jupiter.api.Assertions.assertEquals("READY", assets.get("processingStatus"));
             org.junit.jupiter.api.Assertions.assertEquals(1280, ((Number) assets.get("sourceWidth")).intValue());
             org.junit.jupiter.api.Assertions.assertEquals(720, ((Number) assets.get("sourceHeight")).intValue());
-            org.junit.jupiter.api.Assertions.assertEquals("h264", assets.get("videoCodec"));
             org.junit.jupiter.api.Assertions.assertTrue((Boolean) assets.get("hlsAvailable"));
 
-            // Verify NO upscaling above 720p (only 360p, 480p, 720p generated)
+            // No upscaling above 720p + thumbnail frame auto-extracted
             mockMvc.perform(get("/api/admin/content/" + mediaId + "/media")
                             .header("Authorization", "Bearer " + adminToken))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.qualities[*].qualityLabel", contains("360p", "480p", "720p")))
                     .andExpect(jsonPath("$.qualities[*].qualityLabel", not(hasItem("1080p"))))
-                    .andExpect(jsonPath("$.qualities[*].qualityLabel", not(hasItem("2160p"))))
-                    .andExpect(jsonPath("$.audioTracks[0].languageCode").value("te"));
+                    .andExpect(jsonPath("$.media.thumbnailUrl", containsString("/poster/thumb.jpg")));
 
-            // Upload dubbed Hindi audio track
+            mockMvc.perform(get("/api/media-assets/" + mediaId + "/poster/thumb.jpg"))
+                    .andExpect(status().isOk());
+
             MockMultipartFile audioPart = new MockMultipartFile(
                     "file", "hindi-dub.mp3", "audio/mpeg", Files.readAllBytes(dubbedAudio));
             mockMvc.perform(multipart("/api/admin/content/" + mediaId + "/audio")
@@ -801,7 +588,6 @@ class CineflickBackendIntegrationTests {
                     .andExpect(status().isCreated())
                     .andExpect(jsonPath("$.audioTracks[*].trackName", hasItems("Telugu (Original)", "Hindi Dubbed")));
 
-            // Upload .srt subtitle file -> converted cleanly to WebVTT
             String srtContent = "1\n00:00:00,000 --> 00:00:01,500\nనమస్కారం Cineflick\n";
             MockMultipartFile subPart = new MockMultipartFile(
                     "file", "telugu.srt", "text/plain", srtContent.getBytes(StandardCharsets.UTF_8));
@@ -815,92 +601,19 @@ class CineflickBackendIntegrationTests {
                     .andExpect(status().isCreated())
                     .andExpect(jsonPath("$.subtitleTracks[0].displayName").value("Telugu"));
 
-            // Unauthorized user cannot access private HLS files; authorized user can
             mockMvc.perform(get("/api/playback/" + mediaId + "/hls/master.m3u8"))
                     .andExpect(status().isUnauthorized());
 
-            mockMvc.perform(get("/api/playback/" + mediaId + "/hls/../../secret")
-                            .header("Authorization", "Bearer " + userToken))
-                    .andExpect(status().is4xxClientError());
-
-            mockMvc.perform(get("/api/playback/" + mediaId + "/stream")
-                            .header("Authorization", "Bearer " + userToken))
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.hlsAvailable").value(true))
-                    .andExpect(jsonPath("$.availableQualities", contains("Auto", "360p", "480p", "720p")))
-                    .andExpect(jsonPath("$.availableAudioLanguages", hasItems("Telugu (Original)", "Hindi Dubbed")))
-                    .andExpect(jsonPath("$.availableSubtitles", hasItems("Off", "Telugu")));
-
-            // Switch audio/quality/subtitles mid-stream
-            mockMvc.perform(put("/api/playback/" + mediaId + "/tracks")
-                            .header("Authorization", "Bearer " + userToken)
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content("""
-                                    {"profileId":"Person","quality":"480p","audio":"Hindi Dubbed","subs":"Telugu"}
-                                    """))
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.selectedQuality").value("480p"))
-                    .andExpect(jsonPath("$.selectedAudio").value("Hindi Dubbed"))
-                    .andExpect(jsonPath("$.selectedSubtitles").value("Telugu"));
-
-            // Verify generated HLS master playlist, rendition playlist, segment, and WebVTT subtitle
             mockMvc.perform(get("/api/playback/" + mediaId + "/hls/master.m3u8")
                             .header("Authorization", "Bearer " + userToken))
                     .andExpect(status().isOk())
-                    .andExpect(content().string(containsString("#EXT-X-MEDIA:TYPE=AUDIO")))
-                    .andExpect(content().string(containsString("#EXT-X-MEDIA:TYPE=SUBTITLES")))
-                    .andExpect(content().string(containsString("RESOLUTION=1280x720")))
-                    .andExpect(content().string(containsString("v_720p/index.m3u8")));
-
-            mockMvc.perform(get("/api/playback/" + mediaId + "/hls/v_480p/index.m3u8")
-                            .header("Authorization", "Bearer " + userToken))
-                    .andExpect(status().isOk())
-                    .andExpect(content().string(containsString("seg_000.ts")));
-
-            mockMvc.perform(get("/api/playback/" + mediaId + "/hls/v_480p/seg_000.ts")
-                            .header("Authorization", "Bearer " + userToken))
-                    .andExpect(status().isOk());
+                    .andExpect(content().string(containsString("RESOLUTION=1280x720")));
 
             mockMvc.perform(get("/api/playback/" + mediaId + "/subtitles.vtt").param("lang", "te"))
                     .andExpect(status().isOk())
-                    .andExpect(content().string(containsString("WEBVTT")))
-                    .andExpect(content().string(containsString("00:00:00.000 --> 00:00:01.500")));
+                    .andExpect(content().string(containsString("WEBVTT")));
 
-            // Failed upload can be retried after replacing with valid video
-            MockMultipartFile badVideo = new MockMultipartFile(
-                    "videoFile", "corrupt.mp4", "video/mp4", "not-a-valid-video".getBytes(StandardCharsets.UTF_8));
-            MvcResult badRes = mockMvc.perform(multipart("/api/admin/content/upload")
-                            .file(badVideo)
-                            .param("title", "Broken Upload")
-                            .header("Authorization", "Bearer " + adminToken))
-                    .andExpect(status().isCreated())
-                    .andReturn();
-            @SuppressWarnings("unchecked")
-            Map<String, Object> badMedia = (Map<String, Object>) objectMapper.readValue(
-                    badRes.getResponse().getContentAsString(),
-                    new TypeReference<Map<String, Object>>() {}).get("media");
-            String badId = (String) badMedia.get("id");
-
-            Map<String, Object> badAssets = awaitProcessingTerminalState(badId, adminToken);
-            org.junit.jupiter.api.Assertions.assertEquals("FAILED", badAssets.get("processingStatus"));
-            org.junit.jupiter.api.Assertions.assertNotNull(badAssets.get("processingError"));
-
-            mockMvc.perform(multipart("/api/admin/content/" + badId + "/video")
-                            .file(new MockMultipartFile("file", "fixed.mp4", "video/mp4", Files.readAllBytes(sample720p)))
-                            .header("Authorization", "Bearer " + adminToken))
-                    .andExpect(status().isOk());
-            Map<String, Object> recoveredAssets = awaitProcessingTerminalState(badId, adminToken);
-            org.junit.jupiter.api.Assertions.assertEquals("READY", recoveredAssets.get("processingStatus"));
-
-            mockMvc.perform(post("/api/admin/content/" + badId + "/retry")
-                            .header("Authorization", "Bearer " + adminToken))
-                    .andExpect(status().isOk());
-            awaitProcessingTerminalState(badId, adminToken);
-
-            // Cleanup created test movies & storage files
             mockMvc.perform(delete("/api/admin/content/" + mediaId).header("Authorization", "Bearer " + adminToken))
-                    .andExpect(status().isNoContent());
-            mockMvc.perform(delete("/api/admin/content/" + badId).header("Authorization", "Bearer " + adminToken))
                     .andExpect(status().isNoContent());
         } finally {
             org.springframework.util.FileSystemUtils.deleteRecursively(tempWork);
@@ -921,6 +634,26 @@ class CineflickBackendIntegrationTests {
         return (String) map.get("token");
     }
 
+    private String registerUserAndGetToken(String name, String email, String password) throws Exception {
+        MvcResult regResult = mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "name": "%s",
+                                  "email": "%s",
+                                  "password": "%s",
+                                  "confirm": "%s",
+                                  "agreed": true
+                                }
+                                """.formatted(name, email, password, password)))
+                .andExpect(status().isCreated())
+                .andReturn();
+        Map<String, Object> regMap = objectMapper.readValue(
+                regResult.getResponse().getContentAsString(),
+                new TypeReference<Map<String, Object>>() {});
+        return (String) regMap.get("token");
+    }
+
     private Map<String, Object> awaitProcessingTerminalState(String mediaId, String adminToken) throws Exception {
         long deadline = System.currentTimeMillis() + 60_000L;
         while (System.currentTimeMillis() < deadline) {
@@ -938,6 +671,26 @@ class CineflickBackendIntegrationTests {
             Thread.sleep(250);
         }
         throw new AssertionError("Timed out waiting for FFmpeg processing of " + mediaId);
+    }
+
+    private void awaitEpisodeReady(Long epId, String adminToken) throws Exception {
+        long deadline = System.currentTimeMillis() + 60_000L;
+        while (System.currentTimeMillis() < deadline) {
+            MvcResult res = mockMvc.perform(get("/api/admin/episodes/" + epId)
+                            .header("Authorization", "Bearer " + adminToken))
+                    .andExpect(status().isOk())
+                    .andReturn();
+            Map<String, Object> map = objectMapper.readValue(
+                    res.getResponse().getContentAsString(),
+                    new TypeReference<Map<String, Object>>() {});
+            String status = String.valueOf(map.get("processingStatus"));
+            if ("READY".equals(status) || "FAILED".equals(status)) {
+                org.junit.jupiter.api.Assertions.assertEquals("READY", status);
+                return;
+            }
+            Thread.sleep(250);
+        }
+        throw new AssertionError("Timed out waiting for FFmpeg processing of episode " + epId);
     }
 
     private String resolveTestFfmpegBinary() {

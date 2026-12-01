@@ -31,6 +31,18 @@ public class GameItem {
     @Column(nullable = false)
     private int sortOrder = 0;
 
+    @Column(length = 600)
+    private String launchUrl;
+
+    @Column(nullable = false, columnDefinition = "boolean default true")
+    private boolean available = true;
+
+    @Column(length = 30)
+    private String availabilityStatus = "AVAILABLE";
+
+    @Column(nullable = false, columnDefinition = "boolean default true")
+    private boolean published = true;
+
     public String getId() {
         return id;
     }
@@ -93,5 +105,37 @@ public class GameItem {
 
     public void setSortOrder(int sortOrder) {
         this.sortOrder = sortOrder;
+    }
+
+    public String getLaunchUrl() {
+        return launchUrl;
+    }
+
+    public void setLaunchUrl(String launchUrl) {
+        this.launchUrl = launchUrl;
+    }
+
+    public boolean isAvailable() {
+        return available;
+    }
+
+    public void setAvailable(boolean available) {
+        this.available = available;
+    }
+
+    public String getAvailabilityStatus() {
+        return availabilityStatus;
+    }
+
+    public void setAvailabilityStatus(String availabilityStatus) {
+        this.availabilityStatus = availabilityStatus;
+    }
+
+    public boolean isPublished() {
+        return published;
+    }
+
+    public void setPublished(boolean published) {
+        this.published = published;
     }
 }

@@ -211,6 +211,13 @@ public class UserFeaturesService {
                     s.setUserId(userId);
                     return s;
                 });
+        if (settings.isPinEnabled()) {
+            String supplied = request.currentPin() != null ? request.currentPin().trim() : "";
+            String expected = settings.getPinCode() != null ? settings.getPinCode() : "1234";
+            if (!expected.equals(supplied)) {
+                throw new ApiException(HttpStatus.FORBIDDEN, "Valid current parental PIN is required to modify locked controls");
+            }
+        }
         if (request.pinEnabled() != null) settings.setPinEnabled(request.pinEnabled());
         if (request.pinCode() != null && !request.pinCode().isBlank()) settings.setPinCode(request.pinCode().trim());
         if (request.maxAgeRating() != null && !request.maxAgeRating().isBlank()) {

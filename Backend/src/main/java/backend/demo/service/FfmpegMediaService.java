@@ -334,6 +334,39 @@ public class FfmpegMediaService {
         ), 60);
     }
 
+    public void extractThumbnail(Path sourceVideo, Path outputJpg, int durationSeconds) {
+        try {
+            Files.createDirectories(outputJpg.getParent());
+        } catch (IOException ex) {
+            throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "Unable to create thumbnail directory");
+        }
+        int seekSec = durationSeconds >= 4 ? Math.min(durationSeconds / 4, 10) : 0;
+        try {
+            runCommand(List.of(
+                    ffmpegExecutable,
+                    "-y",
+                    "-ss", String.valueOf(seekSec),
+                    "-i", sourceVideo.toAbsolutePath().toString(),
+                    "-frames:v", "1",
+                    "-q:v", "2",
+                    outputJpg.toAbsolutePath().toString()
+            ), 60);
+        } catch (RuntimeException ex) {
+            if (seekSec > 0) {
+                runCommand(List.of(
+                        ffmpegExecutable,
+                        "-y",
+                        "-i", sourceVideo.toAbsolutePath().toString(),
+                        "-frames:v", "1",
+                        "-q:v", "2",
+                        outputJpg.toAbsolutePath().toString()
+                ), 60);
+            } else {
+                throw ex;
+            }
+        }
+    }
+
     public String convertAndValidateSubtitleToVtt(String rawContent, String format) {
         if (rawContent == null || rawContent.isBlank()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Subtitle file is empty");

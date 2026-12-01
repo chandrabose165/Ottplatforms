@@ -1,11 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { cineflickApi } from '../api/cineflickApi.js'
 import Icon from './Icon.jsx'
-import {
-  catalog as defaultCatalog,
-  featuredTitles as defaultFeaturedTitles,
-  subscriptionPlans as defaultSubscriptionPlans,
-} from '../data/catalog.js'
+import { subscriptionPlans as defaultSubscriptionPlans } from '../data/catalog.js'
 
 /* ─── Categories ─── */
 const categories = [
@@ -45,8 +41,8 @@ function compactLanguages(languages = []) {
 
 export default function LandingPage({
   onAuthSelect,
-  catalog = defaultCatalog,
-  featuredTitles = defaultFeaturedTitles,
+  catalog = [],
+  featuredTitles = [],
   subscriptionPlans = defaultSubscriptionPlans,
 }) {
   const [heroIndex, setHeroIndex] = useState(0)
@@ -85,22 +81,11 @@ export default function LandingPage({
     }
   }
 
-  const spotlightSidebar = [
-    catalog.find((t) => t.id === 'dune-two'),
-    catalog.find((t) => t.id === 'oppenheimer'),
-    catalog.find((t) => t.id === 'interstellar'),
-  ].filter(Boolean)
+  const spotlightSidebar = [...featuredTitles, ...catalog].slice(0, 3)
 
-  const trendingTitles = [
-    catalog.find((t) => t.id === 'dune-two'),
-    catalog.find((t) => t.id === 'oppenheimer'),
-    catalog.find((t) => t.id === 'interstellar'),
-    catalog.find((t) => t.id === 'inception'),
-    catalog.find((t) => t.id === 'joker'),
-    catalog.find((t) => t.id === 'top-gun'),
-    catalog.find((t) => t.id === 'avatar-2'),
-    catalog.find((t) => t.id === 'the-boys'),
-  ].filter(Boolean)
+  const trendingTitles = [...catalog]
+    .sort((a, b) => Number(b.rating || 0) - Number(a.rating || 0))
+    .slice(0, 8)
 
   const categoryTitles = [
     ...catalog,
@@ -111,6 +96,7 @@ export default function LandingPage({
 
   /* Auto-rotate hero every 5 s */
   useEffect(() => {
+    if (featuredTitles.length <= 1) return undefined
     const id = setInterval(
       () => setHeroIndex((i) => (i + 1) % featuredTitles.length),
       5000,
@@ -118,7 +104,7 @@ export default function LandingPage({
     return () => clearInterval(id)
   }, [featuredTitles.length])
 
-  const hero = featuredTitles[heroIndex] || featuredTitles[0]
+  const hero = featuredTitles[heroIndex] || featuredTitles[0] || catalog[0] || null
 
   function scrollTrending(dir) {
     if (!trendingRef.current) return
@@ -126,7 +112,8 @@ export default function LandingPage({
   }
 
   /* Split title for two-line hero display */
-  const words = hero.title.split(' ')
+  const heroTitle = hero?.title || 'Stream Without Limits'
+  const words = heroTitle.split(' ')
   const half  = Math.ceil(words.length / 2)
   const line1 = words.slice(0, half).join(' ')
   const line2 = words.slice(half).join(' ')
@@ -150,7 +137,7 @@ export default function LandingPage({
 
           {/* Nav links */}
           <nav className="hidden items-center gap-7 md:flex">
-            {['Movies', 'TV Shows', 'Originals', 'Categories', 'Pricing'].map((item) => (
+            {['Movies', 'Series', 'Live TV', 'Sports', 'Games', 'Kids'].map((item) => (
               <button
                 key={item}
                 className="text-sm font-medium text-slate-300 transition hover:text-white"
@@ -189,15 +176,9 @@ export default function LandingPage({
           <img
             key={ft.id}
             alt=""
-            className={`absolute inset-0 -z-30 h-full w-full object-cover transition-opacity duration-1000 ${
+            className={`absolute inset-0 -z-30 h-full w-full object-cover object-center transition-opacity duration-1000 ${
               i === heroIndex ? 'opacity-100' : 'opacity-0'
             }`}
-            style={{
-              objectPosition:
-                ft.id === 'kalki-2898' || ft.id === 'oppenheimer'
-                  ? 'center 20%'
-                  : 'center',
-            }}
             src={ft.image}
           />
         ))}
@@ -216,14 +197,20 @@ export default function LandingPage({
             {/* Badge row */}
             <div className="mb-5 inline-flex flex-wrap items-center gap-2 rounded-full border border-red-500/40 bg-red-600/15 px-3.5 py-1.5 backdrop-blur-md">
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-400" />
-              <span className="text-[10px] font-bold uppercase tracking-[0.22em] text-red-300">New Release</span>
-              <span className="text-white/20">·</span>
-              <Stars rating={hero.rating} />
-              <span className="text-[10px] font-bold text-amber-300">{hero.rating}</span>
-              {hero.tags?.map((t) => (
+              <span className="text-[10px] font-bold uppercase tracking-[0.22em] text-red-300">
+                {hero ? 'New Release' : 'Cineflick Platform'}
+              </span>
+              {hero?.rating && (
+                <>
+                  <span className="text-white/20">·</span>
+                  <Stars rating={hero.rating} />
+                  <span className="text-[10px] font-bold text-amber-300">{hero.rating}</span>
+                </>
+              )}
+              {hero?.tags?.map((t) => (
                 <span key={t} className="text-[10px] font-semibold text-slate-300">· {t}</span>
               ))}
-              <span className="text-[10px] text-slate-400">· {hero.year}</span>
+              {hero?.year && <span className="text-[10px] text-slate-400">· {hero.year}</span>}
             </div>
 
             {/* Title */}
@@ -239,10 +226,10 @@ export default function LandingPage({
 
             {/* Description */}
             <p className="mt-5 max-w-md text-sm leading-7 text-slate-300 sm:text-base sm:leading-8">
-              {hero.description}
+              {hero?.description || 'Stream Movies, Series, Live TV, Sports, Games, and Kids entertainment directly from your library.'}
             </p>
 
-            {hero.languages?.length > 0 && (
+            {hero?.languages?.length > 0 && (
               <div aria-label={`Available languages: ${hero.languages.join(', ')}`} className="mt-4 flex flex-wrap items-center gap-1.5">
                 <span className="mr-1 text-[9px] font-bold uppercase tracking-[0.16em] text-slate-400">
                   Audio
@@ -368,6 +355,7 @@ export default function LandingPage({
           </div>
         </div>
 
+        {trendingTitles.length > 0 ? (
         <div
           ref={trendingRef}
           className="flex gap-4 overflow-x-auto pb-4"
@@ -401,6 +389,11 @@ export default function LandingPage({
             </button>
           ))}
         </div>
+        ) : (
+          <div className="grid min-h-36 place-items-center rounded-2xl border border-dashed border-white/10 text-sm text-slate-500">
+            No trending titles published yet.
+          </div>
+        )}
       </section>
 
       {/* ══════════════ POPULAR CATEGORIES ══════════════ */}

@@ -61,6 +61,28 @@ public class MediaStorageService {
         return saveMultipart(file, rel);
     }
 
+    public String storeBackdrop(String mediaId, MultipartFile file) {
+        String ext = validateUpload(file, ALLOWED_POSTER_EXTENSIONS, 20L * 1024 * 1024, "backdrop");
+        Path rel = Paths.get(sanitizeSegment(mediaId), "backdrop", "backdrop_" + UUID.randomUUID().toString().substring(0, 8) + "." + ext);
+        return saveMultipart(file, rel);
+    }
+
+    public String storeTrailer(String mediaId, MultipartFile file) {
+        String ext = validateUpload(file, ALLOWED_VIDEO_EXTENSIONS, maxVideoSizeBytes, "trailer");
+        Path rel = Paths.get(sanitizeSegment(mediaId), "trailer", "trailer_" + UUID.randomUUID().toString().substring(0, 8) + "." + ext);
+        return saveMultipart(file, rel);
+    }
+
+    public String storeEntityImage(String assetFolder, String prefix, MultipartFile file) {
+        String ext = validateUpload(file, ALLOWED_POSTER_EXTENSIONS, 15L * 1024 * 1024, prefix);
+        Path rel = Paths.get(sanitizeSegment(assetFolder), "poster", sanitizeSegment(prefix) + "_" + UUID.randomUUID().toString().substring(0, 8) + "." + ext);
+        return saveMultipart(file, rel);
+    }
+
+    public Path resolvePosterOutput(String mediaId, String filename) {
+        return resolveSafe(sanitizeSegment(mediaId) + "/poster/" + sanitizeSegment(filename));
+    }
+
     public String storeAudioSource(String mediaId, String languageCode, MultipartFile file) {
         String ext = validateUpload(file, ALLOWED_AUDIO_EXTENSIONS, maxAudioSizeBytes, "audio");
         String safeLang = sanitizeSegment(languageCode.toLowerCase(Locale.ROOT));

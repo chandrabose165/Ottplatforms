@@ -27,11 +27,12 @@ function InputField({ label, name, type = 'text', placeholder, value, onChange, 
         {isPassword && (
           <button
             type="button"
-            tabIndex={-1}
             onClick={() => setShow((v) => !v)}
-            className="text-slate-600 transition hover:text-slate-300"
+            aria-label={show ? 'Hide password' : 'Show password'}
+            aria-pressed={show}
+            className="text-slate-600 transition hover:text-slate-300 focus-visible:text-white"
           >
-            <Icon name={show ? 'close' : 'info'} className="h-4 w-4" />
+            <Icon name={show ? 'eyeOff' : 'eye'} className="h-4 w-4" />
           </button>
         )}
       </div>
@@ -91,21 +92,6 @@ function LoginForm({ onLogin, onSwitch }) {
       setResetForm({ email: '', code: '', newPassword: '', generatedCode: '', status: res.message || 'Password updated.' })
     } catch (error) {
       setApiError(error.message || 'Unable to reset password.')
-    }
-  }
-
-  async function handleSocialLogin(provider) {
-    setLoading(true)
-    setApiError('')
-    try {
-      const authData = await cineflickApi.oauthLogin({ provider })
-      setAuthToken(authData.token)
-      setLoading(false)
-      setSuccess(true)
-      setTimeout(() => onLogin(authData), 400)
-    } catch (error) {
-      setLoading(false)
-      setApiError(error.message || `Unable to continue with ${provider}.`)
     }
   }
 
@@ -293,31 +279,6 @@ function LoginForm({ onLogin, onSwitch }) {
         {/* shimmer */}
         <span className="absolute inset-0 -translate-x-full animate-[shimmer_2.5s_ease-in-out_infinite] bg-gradient-to-r from-transparent via-white/10 to-transparent" />
       </button>
-
-      {/* Divider */}
-      <div className="relative flex items-center gap-3">
-        <div className="h-px flex-1 bg-white/[0.08]" />
-        <span className="text-[10px] font-medium text-slate-600">OR CONTINUE WITH</span>
-        <div className="h-px flex-1 bg-white/[0.08]" />
-      </div>
-
-      {/* Social buttons */}
-      <div className="grid grid-cols-2 gap-3">
-        {[
-          { label: 'Google', color: 'hover:border-red-500/40 hover:text-red-300' },
-          { label: 'GitHub', color: 'hover:border-slate-400/40 hover:text-slate-200' },
-        ].map((s) => (
-          <button
-            key={s.label}
-            type="button"
-            disabled={loading}
-            onClick={() => handleSocialLogin(s.label)}
-            className={`flex h-10 items-center justify-center gap-2 rounded-xl border border-white/[0.1] bg-white/[0.04] text-xs font-semibold text-slate-400 transition ${s.color}`}
-          >
-            {s.label}
-          </button>
-        ))}
-      </div>
 
       <p className="text-center text-xs text-slate-500">
         New to Cineflick?{' '}

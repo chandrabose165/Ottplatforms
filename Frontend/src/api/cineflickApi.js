@@ -103,6 +103,9 @@ async function fetchTextWithAuth(urlOrPath) {
 }
 
 export const cineflickApi = {
+  // Health & Diagnostics
+  health: () => request('/health', { auth: false }),
+
   // Auth
   login: (payload) => request('/auth/login', { method: 'POST', body: payload, auth: false }),
   register: (payload) => request('/auth/register', { method: 'POST', body: payload, auth: false }),
@@ -118,7 +121,14 @@ export const cineflickApi = {
   deleteProfile: (profileId) => request(`/profiles/${encodeURIComponent(profileId)}`, { method: 'DELETE' }),
 
   // Catalog & Browse
-  getFeatured: () => request('/featured', { auth: false }),
+  getGenres: () => request('/genres', { auth: false }),
+  getByGenre: (genre, { profileId = 'Person', type = 'All', language = 'All', year } = {}) => {
+    const qs = new URLSearchParams({ profileId, type, language })
+    if (year !== undefined && year !== null && year !== '') qs.set('year', String(year))
+    return request(`/genres/${encodeURIComponent(genre)}?${qs.toString()}`)
+  },
+  getFeatured: (profileId = 'Person') =>
+    request(`/featured?profileId=${encodeURIComponent(profileId)}`, { auth: false }),
   getCatalog: (params = {}) => {
     const qs = new URLSearchParams()
     Object.entries(params).forEach(([key, value]) => {
@@ -129,22 +139,73 @@ export const cineflickApi = {
     const query = qs.toString()
     return request(`/catalog${query ? `?${query}` : ''}`)
   },
+  getMovies: (params = {}) => {
+    const qs = new URLSearchParams()
+    Object.entries(params).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== '') qs.set(k, String(v)) })
+    return request(`/movies${qs.toString() ? `?${qs}` : ''}`)
+  },
+  getMovieGenres: () => request('/movies/genres', { auth: false }),
+  getMoviesByGenre: (genre, params = {}) => {
+    const qs = new URLSearchParams()
+    Object.entries(params).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== '') qs.set(k, String(v)) })
+    return request(`/movies/genre/${encodeURIComponent(genre)}${qs.toString() ? `?${qs}` : ''}`)
+  },
+  getSeries: (params = {}) => {
+    const qs = new URLSearchParams()
+    Object.entries(params).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== '') qs.set(k, String(v)) })
+    return request(`/series${qs.toString() ? `?${qs}` : ''}`)
+  },
+  getSeriesGenres: () => request('/series/genres', { auth: false }),
+  getSeriesByGenre: (genre, params = {}) => {
+    const qs = new URLSearchParams()
+    Object.entries(params).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== '') qs.set(k, String(v)) })
+    return request(`/series/genre/${encodeURIComponent(genre)}${qs.toString() ? `?${qs}` : ''}`)
+  },
+  getSeriesDetails: (seriesId, profileId = 'Person') =>
+    request(`/series/${encodeURIComponent(seriesId)}?profileId=${encodeURIComponent(profileId)}`),
+  getEpisodeStream: (episodeId, profileId = 'Person') =>
+    request(`/episodes/${episodeId}/stream?profileId=${encodeURIComponent(profileId)}`),
+  updateEpisodeProgress: (episodeId, payload) =>
+    request(`/episodes/${episodeId}/progress`, { method: 'PUT', body: payload }),
   getHomeFeed: (profileId = 'Person', genre = 'All') =>
     request(`/catalog/home?profileId=${encodeURIComponent(profileId)}&genre=${encodeURIComponent(genre)}`),
   getMediaDetails: (id, profileId = 'Person') =>
     request(`/catalog/${encodeURIComponent(id)}/details?profileId=${encodeURIComponent(profileId)}`),
   getGames: (category = 'All games', q = '') =>
     request(`/games?category=${encodeURIComponent(category)}&q=${encodeURIComponent(q)}`, { auth: false }),
-  launchGame: (id) =>
-    request(`/games/${encodeURIComponent(id)}/launch`, { method: 'POST', auth: false }),
-  getLiveChannels: (category = 'All') =>
-    request(`/live-tv?category=${encodeURIComponent(category)}`, { auth: false }),
+  getGameHistory: (profileId = 'Person') =>
+    request(`/games/history?profileId=${encodeURIComponent(profileId)}`),
+  launchGame: (id, profileId = 'Person') =>
+    request(`/games/${encodeURIComponent(id)}/launch?profileId=${encodeURIComponent(profileId)}`, { method: 'POST' }),
+  getLiveChannels: (category = 'All', language = 'All', q = '') => {
+    const qs = new URLSearchParams({ category, language })
+    if (q) qs.set('q', q)
+    return request(`/live-tv/channels?${qs.toString()}`, { auth: false })
+  },
+  getLivePrograms: (channelId) =>
+    request(`/live-tv/programs${channelId ? `?channelId=${channelId}` : ''}`, { auth: false }),
   watchLiveChannel: (id) =>
-    request(`/live-tv/${encodeURIComponent(id)}/watch`, { method: 'POST', auth: false }),
-  getSports: (sport = 'All', status = 'All') =>
-    request(`/sports?sport=${encodeURIComponent(sport)}&status=${encodeURIComponent(status)}`, { auth: false }),
-  getKidsCatalog: (q = '', genre = 'All') =>
-    request(`/kids?q=${encodeURIComponent(q)}&genre=${encodeURIComponent(genre)}`, { auth: false }),
+    request(`/live-tv/channels/${encodeURIComponent(id)}/watch`, { method: 'POST' }),
+  getSportsCategories: () =>
+    request('/sports/categories', { auth: false }),
+  getSportsTeams: (sport = 'All') =>
+    request(`/sports/teams?sport=${encodeURIComponent(sport)}`, { auth: false }),
+  getSportsTournaments: (sport = 'All') =>
+    request(`/sports/tournaments?sport=${encodeURIComponent(sport)}`, { auth: false }),
+  getSports: (sport = 'All', status = 'All', tournamentId = '') => {
+    const qs = new URLSearchParams({ sport, status })
+    if (tournamentId) qs.set('tournamentId', tournamentId)
+    return request(`/sports/matches?${qs.toString()}`, { auth: false })
+  },
+  getSportsStream: (eventId) =>
+    request(`/sports/matches/${encodeURIComponent(eventId)}/stream`),
+  getExternalSportsStatus: () =>
+    request('/sports/external-status', { auth: false }),
+  getKidsCatalog: (q = '', genre = 'All', category = 'All', ageGroup = 'All', profileId = 'Kids') => {
+    const qs = new URLSearchParams({ q, genre, category, ageGroup, profileId })
+    return request(`/kids/content?${qs.toString()}`)
+  },
+  getKidsProfiles: () => request('/kids/profiles'),
 
   // Favorites
   getFavorites: () => request('/favorites'),
@@ -233,6 +294,79 @@ export const cineflickApi = {
     uploadWithProgress(`/admin/content/${encodeURIComponent(id)}/video`, formData, onProgress),
   uploadAdminContentPoster: (id, formData, onProgress) =>
     uploadWithProgress(`/admin/content/${encodeURIComponent(id)}/poster`, formData, onProgress),
+  uploadAdminContentBackdrop: (id, formData, onProgress) =>
+    uploadWithProgress(`/admin/content/${encodeURIComponent(id)}/backdrop`, formData, onProgress),
+  uploadAdminContentTrailer: (id, formData, onProgress) =>
+    uploadWithProgress(`/admin/content/${encodeURIComponent(id)}/trailer`, formData, onProgress),
+  // Admin Series / Seasons / Episodes
+  getAdminSeasons: (seriesId) =>
+    request(`/admin/series/${encodeURIComponent(seriesId)}/seasons`),
+  createAdminSeason: (seriesId, payload) =>
+    request(`/admin/series/${encodeURIComponent(seriesId)}/seasons`, { method: 'POST', body: payload }),
+  updateAdminSeason: (seasonId, payload) =>
+    request(`/admin/seasons/${seasonId}`, { method: 'PUT', body: payload }),
+  deleteAdminSeason: (seasonId) =>
+    request(`/admin/seasons/${seasonId}`, { method: 'DELETE' }),
+  createAdminEpisode: (seasonId, formData, onProgress) =>
+    uploadWithProgress(`/admin/seasons/${seasonId}/episodes`, formData, onProgress),
+  updateAdminEpisode: (episodeId, payload) =>
+    request(`/admin/episodes/${episodeId}`, { method: 'PUT', body: payload }),
+  toggleAdminEpisodePublish: (episodeId) =>
+    request(`/admin/episodes/${episodeId}/publish`, { method: 'PATCH' }),
+  deleteAdminEpisode: (episodeId) =>
+    request(`/admin/episodes/${episodeId}`, { method: 'DELETE' }),
+  addAdminEpisodeAudio: (episodeId, formData, onProgress) =>
+    uploadWithProgress(`/admin/episodes/${episodeId}/audio`, formData, onProgress),
+  removeAdminEpisodeAudio: (episodeId, trackId) =>
+    request(`/admin/episodes/${episodeId}/audio/${trackId}`, { method: 'DELETE' }),
+  addAdminEpisodeSubtitle: (episodeId, formData, onProgress) =>
+    uploadWithProgress(`/admin/episodes/${episodeId}/subtitles`, formData, onProgress),
+  removeAdminEpisodeSubtitle: (episodeId, subId) =>
+    request(`/admin/episodes/${episodeId}/subtitles/${subId}`, { method: 'DELETE' }),
+  // Admin Live TV
+  getAdminLiveChannels: () => request('/admin/live-tv/channels'),
+  createAdminLiveChannel: (payload) =>
+    request('/admin/live-tv/channels', { method: 'POST', body: payload }),
+  updateAdminLiveChannel: (id, payload) =>
+    request(`/admin/live-tv/channels/${id}`, { method: 'PUT', body: payload }),
+  deleteAdminLiveChannel: (id) =>
+    request(`/admin/live-tv/channels/${id}`, { method: 'DELETE' }),
+  uploadAdminChannelLogo: (id, formData, onProgress) =>
+    uploadWithProgress(`/admin/live-tv/channels/${id}/logo`, formData, onProgress),
+  createAdminLiveProgram: (channelId, payload) =>
+    request(`/admin/live-tv/channels/${channelId}/programs`, { method: 'POST', body: payload }),
+  deleteAdminLiveProgram: (programId) =>
+    request(`/admin/live-tv/programs/${programId}`, { method: 'DELETE' }),
+  // Admin Sports
+  getAdminSportsMatches: () => request('/admin/sports/matches'),
+  createAdminTournament: (payload) =>
+    request('/admin/sports/tournaments', { method: 'POST', body: payload }),
+  deleteAdminTournament: (id) =>
+    request(`/admin/sports/tournaments/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  createAdminTeam: (payload) =>
+    request('/admin/sports/teams', { method: 'POST', body: payload }),
+  deleteAdminTeam: (id) =>
+    request(`/admin/sports/teams/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  createAdminSportsMatch: (payload) =>
+    request('/admin/sports/matches', { method: 'POST', body: payload }),
+  updateAdminSportsMatch: (id, payload) =>
+    request(`/admin/sports/matches/${encodeURIComponent(id)}`, { method: 'PUT', body: payload }),
+  deleteAdminSportsMatch: (id) =>
+    request(`/admin/sports/matches/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  uploadAdminSportsHighlight: (id, formData, onProgress) =>
+    uploadWithProgress(`/admin/sports/matches/${encodeURIComponent(id)}/highlight`, formData, onProgress),
+  syncExternalSports: () =>
+    request('/admin/sports/sync', { method: 'POST' }),
+  // Admin Games
+  getAdminGames: () => request('/admin/games'),
+  createAdminGame: (payload) =>
+    request('/admin/games', { method: 'POST', body: payload }),
+  updateAdminGame: (id, payload) =>
+    request(`/admin/games/${encodeURIComponent(id)}`, { method: 'PUT', body: payload }),
+  uploadAdminGameThumbnail: (id, formData, onProgress) =>
+    uploadWithProgress(`/admin/games/${encodeURIComponent(id)}/thumbnail`, formData, onProgress),
+  deleteAdminGame: (id) =>
+    request(`/admin/games/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   retryAdminProcessing: (id) =>
     request(`/admin/content/${encodeURIComponent(id)}/retry`, { method: 'POST' }),
   addAdminAudioTrack: (id, formData, onProgress) =>

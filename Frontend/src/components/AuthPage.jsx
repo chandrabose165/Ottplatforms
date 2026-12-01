@@ -61,6 +61,16 @@ function AuthPage({ onLogin, onBack, onModeChange, initialMode = 'login' }) {
   const [newProfileName, setNewProfileName] = useState('')
   const [selectedAvatar, setSelectedAvatar] = useState('🦊')
   const [profileError, setProfileError] = useState('')
+  const [legalModal, setLegalModal] = useState(null)
+
+  async function openLegalPage(slug, fallbackTitle) {
+    try {
+      const page = await cineflickApi.getSupportPage(slug)
+      setLegalModal(page)
+    } catch {
+      setLegalModal({ title: fallbackTitle, summary: `Cineflick ${fallbackTitle}`, sections: [] })
+    }
+  }
 
   /* Cycle backgrounds every 5 s */
   useEffect(() => {
@@ -465,13 +475,43 @@ function AuthPage({ onLogin, onBack, onModeChange, initialMode = 'login' }) {
             {/* Footer note */}
             <p className="mt-6 text-center text-xs text-slate-600">
               By continuing you agree to our{' '}
-              <span className="cursor-pointer text-slate-400 hover:text-blue-400 transition">Terms of Service</span>
+              <button className="text-slate-400 transition hover:text-blue-400" onClick={() => openLegalPage('terms-of-service', 'Terms of Service')} type="button">
+                Terms of Service
+              </button>
               {' & '}
-              <span className="cursor-pointer text-slate-400 hover:text-blue-400 transition">Privacy Policy</span>
+              <button className="text-slate-400 transition hover:text-blue-400" onClick={() => openLegalPage('privacy-policy', 'Privacy Policy')} type="button">
+                Privacy Policy
+              </button>
             </p>
           </div>
         </div>
       </div>
+
+      {legalModal && (
+        <div
+          aria-modal="true"
+          className="fixed inset-0 z-50 grid place-items-center bg-black/75 p-4 backdrop-blur-sm"
+          onClick={() => setLegalModal(null)}
+          role="dialog"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-white/10 bg-[#111116] p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-bold text-white">{legalModal.title}</h2>
+                <p className="mt-1 text-xs text-slate-400">{legalModal.summary}</p>
+              </div>
+              <button className="text-slate-400 hover:text-white" onClick={() => setLegalModal(null)} type="button">
+                <Icon name="close" className="h-4 w-4" />
+              </button>
+            </div>
+            <ul className="mt-4 space-y-2 text-xs text-slate-300">
+              {(legalModal.sections || []).map((s) => (
+                <li className="rounded-lg border border-white/[0.06] bg-white/[0.03] px-3 py-2" key={s}>{s}</li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
 
       {/* CSS keyframes injected via style tag */}
       <style>{`
