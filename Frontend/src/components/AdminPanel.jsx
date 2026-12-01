@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { catalog } from '../data/catalog.js'
 import Icon from './Icon.jsx'
+import AddContentForm from './AddContentForm.jsx'
 
 const sidebarLinks = ['Dashboard', 'Content', 'Users', 'Analytics', 'Payments', 'Settings']
 const icons = {
@@ -64,28 +65,65 @@ const secondaryButtonClass =
 const removeButtonClass =
   'rounded-lg border border-red-500/25 px-3 py-2 text-[11px] font-semibold text-red-300 transition hover:border-red-500/50 hover:bg-red-500/10 hover:text-red-200'
 
+function getContentStatus(item) {
+  return item.status || item.formData?.publishing?.status || (item.published ? 'Published' : 'Draft')
+}
+
+function getContentSortDate(item) {
+  const releaseDate = item.formData?.releaseDate || item.releaseDate
+  if (releaseDate) {
+    const releaseTime = Date.parse(releaseDate)
+    if (Number.isFinite(releaseTime)) return releaseTime
+  }
+
+  const createdTime = Date.parse(item.createdAt || '')
+  if (Number.isFinite(createdTime)) return createdTime
+  return Number.isFinite(Number(item.year)) ? Date.UTC(Number(item.year), 0, 1) : 0
+}
+
+function ContentPoster({ item }) {
+  const imageRef = useRef(null)
+  const selectedFile = item.formData?.artwork?.poster
+  const file = typeof File !== 'undefined' && selectedFile instanceof File ? selectedFile : null
+  const imageUrl = item.formData?.artwork?.posterUrl || item.image
+
+  useEffect(() => {
+    if (!file) return undefined
+
+    const previewUrl = URL.createObjectURL(file)
+    if (imageRef.current) imageRef.current.src = previewUrl
+    return () => URL.revokeObjectURL(previewUrl)
+  }, [file])
+
+  return (
+    <div className="grid h-14 w-10 shrink-0 place-items-center overflow-hidden rounded-md border border-white/10 bg-white/[0.04]">
+      {file || imageUrl ? (
+        <img
+          alt={`${item.title} poster`}
+          className="h-full w-full object-cover"
+          ref={imageRef}
+          src={file ? undefined : imageUrl}
+        />
+      ) : (
+        <Icon className="h-4 w-4 text-slate-600" name="movie" />
+      )}
+    </div>
+  )
+}
+
 function AdminPanel() {
   const [activeSection, setActiveSection] = useState('Dashboard')
   const [contentItems, setContentItems] = useState(() =>
     catalog.map((item) => ({ ...item, published: true })),
   )
   const [contentSearch, setContentSearch] = useState('')
-  const [showAddTitle, setShowAddTitle] = useState(false)
-  const [newTitleForm, setNewTitleForm] = useState({
-    title: '',
-    type: 'Movie',
-    genre: 'Action',
-    description: '',
-    year: String(new Date().getFullYear()),
-    languages: 'English',
-    rating: '7.0',
-    durationMinutes: '120',
-    seasons: '1',
-    episodes: '8',
-    episodeDurationMinutes: '45',
-    seriesStatus: 'Completed',
-    image: '',
-  })
+  const [contentTypeFilter, setContentTypeFilter] = useState('All')
+  const [contentStatusFilter, setContentStatusFilter] = useState('All')
+  const [contentSort, setContentSort] = useState('newest')
+  const [contentFormMode, setContentFormMode] = useState(null)
+  const [editingContentId, setEditingContentId] = useState(null)
+  const [contentFormDirty, setContentFormDirty] = useState(false)
+  const [contentFeedback, setContentFeedback] = useState('')
   const [users, setUsers] = useState(initialUsers)
   const [userSearch, setUserSearch] = useState('')
   const [payments, setPayments] = useState(initialPayments)
@@ -97,13 +135,24 @@ function AdminPanel() {
     emailNotifications: true,
   })
   const [settingsSaved, setSettingsSaved] = useState(false)
+  const editingContent = contentItems.find((item) => item.id === editingContentId) || null
 
   const filteredContent = useMemo(() => {
     const query = contentSearch.trim().toLowerCase()
-    return contentItems.filter((item) =>
-      `${item.title} ${item.type} ${item.type === 'Series' ? 'Web Series' : ''} ${item.genre}`.toLowerCase().includes(query),
-    )
-  }, [contentItems, contentSearch])
+    const filtered = contentItems.filter((item) => {
+      const type = item.type === 'Series' ? 'Web Series' : item.type
+      const searchText = `${item.title || ''} ${item.formData?.originalTitle || ''}`.toLowerCase()
+      return searchText.includes(query)
+        && (contentTypeFilter === 'All' || type === contentTypeFilter)
+        && (contentStatusFilter === 'All' || getContentStatus(item) === contentStatusFilter)
+    })
+
+    return filtered.sort((left, right) => {
+      if (contentSort === 'title') return left.title.localeCompare(right.title)
+      const difference = getContentSortDate(left) - getContentSortDate(right)
+      return contentSort === 'oldest' ? difference : -difference
+    })
+  }, [contentItems, contentSearch, contentTypeFilter, contentStatusFilter, contentSort])
 
   const filteredUsers = useMemo(() => {
     const query = userSearch.trim().toLowerCase()
@@ -116,39 +165,102 @@ function AdminPanel() {
     (payment) => paymentFilter === 'All' || payment.status === paymentFilter,
   )
 
-  function updateTitleForm(field, value) {
-    setNewTitleForm((current) => ({ ...current, [field]: value }))
+  function closeContentForm() {
+    setContentFormMode(null)
+    setEditingContentId(null)
+    setContentFormDirty(false)
   }
 
-  function addTitle(event) {
-    event.preventDefault()
-    const title = newTitleForm.title.trim()
-    if (!title) return
+  function handleSectionNavigation(section) {
+    if (section !== activeSection && contentFormMode && contentFormDirty
+      && !window.confirm('Discard your unsaved content changes?')) {
+      return
+    }
 
-    setContentItems((current) => [
-      {
-        id: `admin-${Date.now()}`,
-        title,
-        type: newTitleForm.type,
-        genre: newTitleForm.genre,
-        description: newTitleForm.description.trim(),
-        year: Number(newTitleForm.year),
-        rating: newTitleForm.rating,
-        duration: newTitleForm.type === 'Movie'
-          ? `${newTitleForm.durationMinutes} min`
-          : `${newTitleForm.episodeDurationMinutes} min`,
-        seasons: newTitleForm.type === 'Series' ? Number(newTitleForm.seasons) : undefined,
-        episodes: newTitleForm.type === 'Series' ? Number(newTitleForm.episodes) : undefined,
-        seriesStatus: newTitleForm.type === 'Series' ? newTitleForm.seriesStatus : undefined,
-        languages: newTitleForm.languages.split(',').map((language) => language.trim()).filter(Boolean),
-        image: newTitleForm.image.trim(),
-        progress: 0,
-        published: false,
-      },
-      ...current,
-    ])
-    setNewTitleForm((current) => ({ ...current, title: '', description: '' }))
-    setShowAddTitle(false)
+    if (section !== activeSection && contentFormMode) closeContentForm()
+    setActiveSection(section)
+  }
+
+  function createContentItem(content, existing = null) {
+    const type = content.type === 'Web Series' ? 'Series' : 'Movie'
+    const genres = Array.isArray(content.genres) ? content.genres : []
+    const languages = [...new Set([
+      ...(content.originalLanguages || []),
+      ...(content.dubbingLanguages || []),
+    ])]
+    const dateYear = content.releaseDate ? Number(content.releaseDate.slice(0, 4)) : NaN
+    const runtime = type === 'Movie' ? content.movie.runtime : ''
+    const status = content.publishing?.status || 'Draft'
+    const generatedId = globalThis.crypto?.randomUUID?.()
+      || `${Date.now()}-${Math.random().toString(36).slice(2)}`
+    const posterFile = typeof File !== 'undefined' && content.artwork?.poster instanceof File
+      ? content.artwork.poster
+      : null
+
+    return {
+      ...existing,
+      id: existing?.id || `admin-${generatedId}`,
+      title: content.title.trim(),
+      originalTitle: content.originalTitle.trim(),
+      type,
+      genre: genres[0] || '',
+      genres,
+      description: content.description.trim(),
+      releaseDate: content.releaseDate || '',
+      year: Number.isFinite(dateYear) ? dateYear : existing?.year ?? new Date().getFullYear(),
+      rating: type === 'Movie' ? content.movie.rating : content.series.rating,
+      duration: runtime ? `${runtime} min` : existing?.duration || '',
+      languages,
+      image: posterFile ? '' : content.artwork?.posterUrl ?? (existing?.image || ''),
+      status,
+      createdAt: existing?.createdAt || new Date().toISOString(),
+      formData: content,
+      progress: existing?.progress ?? 0,
+      published: status === 'Published',
+    }
+  }
+
+  function saveContent(content) {
+    if (contentFormMode === 'edit' && editingContentId) {
+      if (!contentItems.some((item) => item.id === editingContentId)) {
+        setContentFeedback('Could not update content because the selected item no longer exists.')
+        closeContentForm()
+        return
+      }
+
+      setContentItems((current) => current.map((item) =>
+        item.id === editingContentId ? createContentItem(content, item) : item,
+      ))
+      setContentFeedback('Content updated successfully.')
+    } else {
+      setContentItems((current) => [createContentItem(content), ...current])
+      setContentFeedback('Content added successfully.')
+    }
+    setActiveSection('Content')
+    closeContentForm()
+  }
+
+  function updateContentStatus(id) {
+    setContentItems((current) => current.map((item) => {
+      if (item.id !== id) return item
+      const status = item.published ? 'Draft' : 'Published'
+      return {
+        ...item,
+        status,
+        published: status === 'Published',
+        formData: item.formData
+          ? {
+            ...item.formData,
+            publishing: { ...item.formData.publishing, status },
+          }
+          : item.formData,
+      }
+    }))
+  }
+
+  function removeContent(id) {
+    setContentItems((current) => current.filter((item) => item.id !== id))
+    if (editingContentId === id) closeContentForm()
   }
 
   function renderDashboard() {
@@ -200,199 +312,99 @@ function AdminPanel() {
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-bold text-white">Content Library</h3>
-            <p className="mt-1 text-[11px] text-slate-500">Manage demo movies and web series. Changes are local to this session.</p>
+            <p className="mt-1 text-[11px] text-slate-500">
+              Manage movies and web series. Changes are local to this session.
+            </p>
           </div>
-          <button
-            className="rounded-lg bg-red-600 px-3 py-2 text-[11px] font-bold text-white transition hover:bg-red-500"
-            onClick={() => setShowAddTitle((open) => !open)}
-            type="button"
-          >
-            {showAddTitle ? 'Cancel' : '+ Add title'}
-          </button>
+          {!contentFormMode && (
+            <button
+              className="rounded-lg bg-red-600 px-3 py-2 text-[11px] font-bold text-white transition hover:bg-red-500"
+              onClick={() => {
+                setContentFeedback('')
+                setEditingContentId(null)
+                setContentFormDirty(false)
+                setContentFormMode('create')
+              }}
+              type="button"
+            >
+              + Add title
+            </button>
+          )}
         </div>
 
-        {showAddTitle && (
-          <form className="mb-4 grid gap-3 rounded-xl border border-white/10 bg-white/[0.03] p-4 sm:grid-cols-2" onSubmit={addTitle}>
-            <label className="grid gap-1.5 text-[10px] font-semibold text-slate-400">
-              Title
-              <input
-                className={inputClass}
-                maxLength={100}
-                onChange={(event) => updateTitleForm('title', event.target.value)}
-                placeholder="Enter movie or series title"
-                required
-                value={newTitleForm.title}
-              />
-            </label>
-            <label className="grid gap-1.5 text-[10px] font-semibold text-slate-400">
-              Content type
-              <select
-                className={inputClass}
-                onChange={(event) => updateTitleForm('type', event.target.value)}
-                value={newTitleForm.type}
-              >
-                <option value="Movie">Movie</option>
-                <option value="Series">Web Series</option>
-              </select>
-            </label>
-            <label className="grid gap-1.5 text-[10px] font-semibold text-slate-400">
-              Genre
-              <select
-                className={inputClass}
-                onChange={(event) => updateTitleForm('genre', event.target.value)}
-                value={newTitleForm.genre}
-              >
-                {['Action', 'Romance', 'Horror', 'Drama', 'Sci-fi', 'Thriller', 'Documentary'].map((genre) => (
-                  <option key={genre} value={genre}>{genre}</option>
-                ))}
-              </select>
-            </label>
-            <label className="grid gap-1.5 text-[10px] font-semibold text-slate-400">
-              Release year
-              <input
-                className={inputClass}
-                max={new Date().getFullYear() + 5}
-                min="1900"
-                onChange={(event) => updateTitleForm('year', event.target.value)}
-                required
-                type="number"
-                value={newTitleForm.year}
-              />
-            </label>
-            <label className="grid gap-1.5 text-[10px] font-semibold text-slate-400">
-              Audio languages
-              <input
-                className={inputClass}
-                onChange={(event) => updateTitleForm('languages', event.target.value)}
-                placeholder="English, Hindi, Telugu"
-                required
-                value={newTitleForm.languages}
-              />
-            </label>
-            <label className="grid gap-1.5 text-[10px] font-semibold text-slate-400">
-              Rating (0-10)
-              <input
-                className={inputClass}
-                max="10"
-                min="0"
-                onChange={(event) => updateTitleForm('rating', event.target.value)}
-                required
-                step="0.1"
-                type="number"
-                value={newTitleForm.rating}
-              />
-            </label>
-
-            {newTitleForm.type === 'Movie' ? (
-              <label className="grid gap-1.5 text-[10px] font-semibold text-slate-400">
-                Runtime (minutes)
-                <input
-                  className={inputClass}
-                  min="1"
-                  onChange={(event) => updateTitleForm('durationMinutes', event.target.value)}
-                  required
-                  type="number"
-                  value={newTitleForm.durationMinutes}
-                />
-              </label>
-            ) : (
-              <>
-                <label className="grid gap-1.5 text-[10px] font-semibold text-slate-400">
-                  Number of seasons
-                  <input
-                    className={inputClass}
-                    min="1"
-                    onChange={(event) => updateTitleForm('seasons', event.target.value)}
-                    required
-                    type="number"
-                    value={newTitleForm.seasons}
-                  />
-                </label>
-                <label className="grid gap-1.5 text-[10px] font-semibold text-slate-400">
-                  Number of episodes
-                  <input
-                    className={inputClass}
-                    min="1"
-                    onChange={(event) => updateTitleForm('episodes', event.target.value)}
-                    required
-                    type="number"
-                    value={newTitleForm.episodes}
-                  />
-                </label>
-                <label className="grid gap-1.5 text-[10px] font-semibold text-slate-400">
-                  Average episode length (minutes)
-                  <input
-                    className={inputClass}
-                    min="1"
-                    onChange={(event) => updateTitleForm('episodeDurationMinutes', event.target.value)}
-                    required
-                    type="number"
-                    value={newTitleForm.episodeDurationMinutes}
-                  />
-                </label>
-                <label className="grid gap-1.5 text-[10px] font-semibold text-slate-400">
-                  Series status
-                  <select
-                    className={inputClass}
-                    onChange={(event) => updateTitleForm('seriesStatus', event.target.value)}
-                    value={newTitleForm.seriesStatus}
-                  >
-                    <option>Ongoing</option>
-                    <option>Completed</option>
-                  </select>
-                </label>
-              </>
-            )}
-
-            <label className="grid gap-1.5 text-[10px] font-semibold text-slate-400 sm:col-span-2">
-              Synopsis
-              <textarea
-                className="min-h-20 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-xs text-white outline-none placeholder:text-slate-500 focus:border-red-500/60"
-                maxLength={500}
-                onChange={(event) => updateTitleForm('description', event.target.value)}
-                placeholder="Short description of the title"
-                value={newTitleForm.description}
-              />
-            </label>
-            <label className="grid gap-1.5 text-[10px] font-semibold text-slate-400 sm:col-span-2">
-              Poster image URL (optional)
-              <input
-                className={inputClass}
-                onChange={(event) => updateTitleForm('image', event.target.value)}
-                placeholder="https://example.com/poster.jpg"
-                type="url"
-                value={newTitleForm.image}
-              />
-            </label>
-            <div className="flex items-center justify-end gap-2 sm:col-span-2">
-              <button
-                className={secondaryButtonClass}
-                onClick={() => setShowAddTitle(false)}
-                type="button"
-              >
-                Cancel
-              </button>
-              <button className="rounded-lg bg-red-600 px-4 py-2 text-[11px] font-bold text-white hover:bg-red-500" type="submit">
-                Add {newTitleForm.type === 'Movie' ? 'movie' : 'web series'}
-              </button>
-            </div>
-          </form>
+        {contentFormMode && (
+          <AddContentForm
+            key={`${contentFormMode}-${editingContentId || 'new'}`}
+            initialContent={editingContent}
+            mode={contentFormMode}
+            onCancel={closeContentForm}
+            onDirtyChange={setContentFormDirty}
+            onSave={saveContent}
+          />
         )}
 
-        <input
-          aria-label="Search content"
-          className={`${inputClass} mb-3 w-full sm:max-w-xs`}
-          onChange={(event) => setContentSearch(event.target.value)}
-          placeholder="Search title, type, or genre"
-          value={contentSearch}
-        />
+        {contentFeedback && (
+          <p
+            aria-live="polite"
+            className="mb-3 rounded-xl border border-green-500/20 bg-green-500/[0.06] px-3 py-2 text-[11px] text-green-300"
+            role="status"
+          >
+            {contentFeedback}
+          </p>
+        )}
+
+        <div className="mb-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+          <input
+            aria-label="Search content by title"
+            className={`${inputClass} w-full`}
+            onChange={(event) => setContentSearch(event.target.value)}
+            placeholder="Search title"
+            value={contentSearch}
+          />
+          <select
+            aria-label="Filter by content type"
+            className={`${inputClass} w-full`}
+            onChange={(event) => setContentTypeFilter(event.target.value)}
+            value={contentTypeFilter}
+          >
+            <option value="All">All content types</option>
+            <option value="Movie">Movies</option>
+            <option value="Web Series">Web Series</option>
+          </select>
+          <select
+            aria-label="Filter by publishing status"
+            className={`${inputClass} w-full`}
+            onChange={(event) => setContentStatusFilter(event.target.value)}
+            value={contentStatusFilter}
+          >
+            <option value="All">All statuses</option>
+            <option value="Draft">Draft</option>
+            <option value="Published">Published</option>
+            <option value="Scheduled">Scheduled</option>
+          </select>
+          <select
+            aria-label="Sort content"
+            className={`${inputClass} w-full`}
+            onChange={(event) => setContentSort(event.target.value)}
+            value={contentSort}
+          >
+            <option value="title">Title (A–Z)</option>
+            <option value="newest">Newest first</option>
+            <option value="oldest">Oldest first</option>
+          </select>
+        </div>
+        <p className="mb-2 text-[10px] text-slate-500">
+          Showing {filteredContent.length} of {contentItems.length} titles
+        </p>
         <div className="max-h-[460px] overflow-auto rounded-xl border border-white/[0.07]">
-          <table className="w-full min-w-[700px] text-left text-xs">
+          <table className="w-full min-w-[980px] text-left text-xs">
             <thead className="sticky top-0 bg-[#17171d] text-[10px] uppercase tracking-wide text-slate-500">
               <tr>
-                <th className="px-3 py-3">Title</th>
+                <th className="px-3 py-3">Content</th>
                 <th className="px-3 py-3">Type</th>
-                <th className="px-3 py-3">Genre</th>
+                <th className="px-3 py-3">Release date</th>
+                <th className="px-3 py-3">Runtime / Seasons</th>
+                <th className="px-3 py-3">Original languages</th>
                 <th className="px-3 py-3">Status</th>
                 <th className="px-3 py-3 text-right">Action</th>
               </tr>
@@ -400,41 +412,91 @@ function AdminPanel() {
             <tbody className="divide-y divide-white/[0.06]">
               {filteredContent.map((item) => (
                 <tr key={item.id}>
-                  <td className="px-3 py-3 font-semibold text-white">{item.title}</td>
-                  <td className="px-3 py-3 text-slate-400">{item.type === 'Series' ? 'Web Series' : item.type}</td>
-                  <td className="px-3 py-3 text-slate-400">{item.genre}</td>
                   <td className="px-3 py-3">
-                    <span className={item.published ? 'text-green-400' : 'text-amber-300'}>
-                      {item.published ? 'Published' : 'Draft'}
+                    <div className="flex items-center gap-3">
+                      <ContentPoster item={item} />
+                      <div className="min-w-0">
+                        <p className="max-w-56 truncate font-semibold text-white">{item.title}</p>
+                        {(item.originalTitle || item.formData?.originalTitle) && (
+                          <p className="mt-1 max-w-56 truncate text-[10px] text-slate-500">
+                            {item.originalTitle || item.formData.originalTitle}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  </td>
+                  <td className="px-3 py-3 text-slate-400">{item.type === 'Series' ? 'Web Series' : item.type}</td>
+                  <td className="px-3 py-3 text-slate-400">
+                    {item.formData?.releaseDate || item.releaseDate || item.year || '—'}
+                  </td>
+                  <td className="px-3 py-3 text-slate-400">
+                    {item.type === 'Series'
+                      ? `${Array.isArray(item.formData?.series?.seasons)
+                        ? item.formData.series.seasons.length
+                        : Array.isArray(item.seasons) ? item.seasons.length : Number(item.seasons) || 0} seasons`
+                      : item.formData?.movie?.runtime
+                        ? `${item.formData.movie.runtime} min`
+                        : item.duration || '—'}
+                  </td>
+                  <td className="max-w-48 px-3 py-3 text-slate-400">
+                    <span className="line-clamp-2">
+                      {(item.formData?.originalLanguages || item.languages || []).join(', ') || '—'}
+                    </span>
+                  </td>
+                  <td className="px-3 py-3">
+                    <span className={
+                      getContentStatus(item) === 'Published'
+                        ? 'text-green-400'
+                        : getContentStatus(item) === 'Scheduled'
+                          ? 'text-blue-300'
+                          : 'text-amber-300'
+                    }>
+                      {getContentStatus(item)}
                     </span>
                   </td>
                   <td className="px-3 py-3">
                     <div className="flex justify-end gap-2">
-                    <button
-                      className={secondaryButtonClass}
-                      onClick={() => setContentItems((current) =>
-                        current.map((entry) => entry.id === item.id ? { ...entry, published: !entry.published } : entry)
-                      )}
-                      type="button"
-                    >
-                      {item.published ? 'Unpublish' : 'Publish'}
-                    </button>
-                    <button
-                      aria-label={`Remove ${item.title}`}
-                      className={removeButtonClass}
-                      onClick={() => setContentItems((current) =>
-                        current.filter((entry) => entry.id !== item.id)
-                      )}
-                      type="button"
-                    >
-                      Remove
-                    </button>
+                      <button
+                        aria-label={`Edit ${item.title}`}
+                        className={secondaryButtonClass}
+                        disabled={Boolean(contentFormMode)}
+                        onClick={() => {
+                          setContentFeedback('')
+                          setEditingContentId(item.id)
+                          setContentFormDirty(false)
+                          setContentFormMode('edit')
+                        }}
+                        type="button"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        className={secondaryButtonClass}
+                        disabled={Boolean(contentFormMode)}
+                        onClick={() => updateContentStatus(item.id)}
+                        type="button"
+                      >
+                        {item.published ? 'Unpublish' : 'Publish'}
+                      </button>
+                      <button
+                        aria-label={`Remove ${item.title}`}
+                        className={removeButtonClass}
+                        disabled={Boolean(contentFormMode)}
+                        onClick={() => removeContent(item.id)}
+                        type="button"
+                      >
+                        Remove
+                      </button>
                     </div>
                   </td>
                 </tr>
               ))}
               {filteredContent.length === 0 && (
-                <tr><td className="px-3 py-8 text-center text-slate-500" colSpan="5">No titles match your search.</td></tr>
+                <tr>
+                  <td className="px-3 py-8 text-center text-slate-500" colSpan="7">
+                    No content matches the current search or filters.
+                  </td>
+                </tr>
               )}
             </tbody>
           </table>
@@ -709,7 +771,7 @@ function AdminPanel() {
                   : 'text-slate-500 hover:bg-white/[0.05] hover:text-white'
               }`}
               key={link}
-              onClick={() => setActiveSection(link)}
+              onClick={() => handleSectionNavigation(link)}
               type="button"
             >
               <Icon name={icons[link]} className="h-3.5 w-3.5" />
