@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { cineflickApi, setAuthToken } from '../api/cineflickApi.js'
 import Icon from './Icon.jsx'
 
 function InputField({ label, name, type = 'text', placeholder, value, onChange, error, icon }) {
@@ -80,10 +81,12 @@ function RegisterForm({ onLogin, onSwitch }) {
   const [agreed, setAgreed] = useState(false)
   const [loading, setLoading] = useState(false)
   const [success, setSuccess] = useState(false)
+  const [apiError, setApiError] = useState('')
 
   function update(e) {
     setForm((f) => ({ ...f, [e.target.name]: e.target.value }))
     setErrors((er) => ({ ...er, [e.target.name]: '' }))
+    setApiError('')
   }
 
   function validate() {
@@ -103,10 +106,26 @@ function RegisterForm({ onLogin, onSwitch }) {
     const errs = validate()
     if (Object.keys(errs).length) { setErrors(errs); return }
     setLoading(true)
-    await new Promise((r) => setTimeout(r, 1600))
-    setLoading(false)
-    setSuccess(true)
-    setTimeout(onLogin, 900)
+    setApiError('')
+    try {
+      const authData = await cineflickApi.register({
+        name: form.name.trim(),
+        email: form.email.trim(),
+        password: form.password,
+        confirm: form.confirm,
+        agreed,
+      })
+      setAuthToken(authData.token)
+      setLoading(false)
+      setSuccess(true)
+      setTimeout(() => onLogin(authData), 500)
+    } catch (error) {
+      setLoading(false)
+      if (error.errors) {
+        setErrors((prev) => ({ ...prev, ...error.errors }))
+      }
+      setApiError(error.message || 'Unable to create account.')
+    }
   }
 
   if (success) {
@@ -201,6 +220,12 @@ function RegisterForm({ onLogin, onSwitch }) {
       </div>
 
       {/* Submit */}
+      {apiError && (
+        <p className="flex items-center gap-1.5 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+          <Icon name="info" className="h-3.5 w-3.5 shrink-0" />
+          {apiError}
+        </p>
+      )}
       <button
         type="submit"
         disabled={loading}

@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { cineflickApi, getAuthToken } from '../api/cineflickApi.js'
 
 const initialPreferences = {
   autoplay: true,
@@ -24,11 +25,36 @@ const preferenceItems = [
   },
 ]
 
-function SettingsPage() {
-  const [preferences, setPreferences] = useState(initialPreferences)
+function SettingsPage({ user, subscription, preferences: initialPrefs, onPreferencesChange }) {
+  const [localPreferences, setLocalPreferences] = useState(initialPrefs || initialPreferences)
+  const preferences = initialPrefs || localPreferences
+  const displayName = user?.name || 'Varisa Chandrabose'
+  const displayEmail = user?.email || 'varisa@gmail.com'
+  const avatarInitial = displayName.trim().charAt(0).toUpperCase() || 'V'
+  const planName = subscription?.name || user?.membership || 'Premium'
+  const isActiveSub = Boolean(subscription) || (planName && planName.toUpperCase() !== 'FREE')
+
+  useEffect(() => {
+    if (!getAuthToken()) return undefined
+    let cancelled = false
+    cineflickApi.getPreferences()
+      .then((res) => {
+        if (!cancelled && res) {
+          setLocalPreferences(res)
+          onPreferencesChange?.(res)
+        }
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [onPreferencesChange])
 
   function togglePreference(id) {
-    setPreferences((current) => ({ ...current, [id]: !current[id] }))
+    const next = { ...preferences, [id]: !preferences[id] }
+    setLocalPreferences(next)
+    onPreferencesChange?.(next)
+    if (getAuthToken()) {
+      cineflickApi.updatePreferences(next).catch(() => {})
+    }
   }
 
   return (
@@ -39,20 +65,22 @@ function SettingsPage() {
         </p>
         <div className="mt-5 flex items-center gap-4">
           <div className="grid h-14 w-14 place-items-center rounded-full bg-gradient-to-br from-blue-500 to-violet-600 text-lg font-bold text-white">
-            V
+            {avatarInitial}
           </div>
           <div>
-            <h2 className="text-base font-bold text-white">Varisa Chandrabose</h2>
-            <p className="mt-1 text-xs text-slate-400">varisa@gmail.com</p>
+            <h2 className="text-base font-bold text-white">{displayName}</h2>
+            <p className="mt-1 text-xs text-slate-400">{displayEmail}</p>
           </div>
         </div>
         <div className="mt-6 flex items-center justify-between rounded-xl border border-blue-400/15 bg-blue-500/[0.08] px-4 py-3">
           <div>
-            <p className="text-xs font-semibold text-white">Premium plan</p>
-            <p className="mt-1 text-[10px] text-slate-400">Your subscription is active</p>
+            <p className="text-xs font-semibold text-white">{planName} plan</p>
+            <p className="mt-1 text-[10px] text-slate-400">
+              {isActiveSub ? 'Your subscription is active' : 'Upgrade anytime for full access'}
+            </p>
           </div>
           <span className="rounded-full bg-blue-500/20 px-2.5 py-1 text-[9px] font-bold text-blue-300">
-            PREMIUM
+            {planName.toUpperCase()}
           </span>
         </div>
       </section>

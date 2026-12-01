@@ -1,7 +1,7 @@
 import Icon from './Icon.jsx'
 import MediaCard from './MediaCard.jsx'
 
-function ContentRow({ title, emoji, description, items, favorites, onFavorite, onSelect, emptyMessage, seeAllLabel }) {
+function ContentRow({ title, emoji, description, items, favorites, onFavorite, onSelect, onSeeAll, emptyMessage, seeAllLabel }) {
   return (
     <section className="mb-10">
       {/* Row header */}
@@ -16,7 +16,11 @@ function ContentRow({ title, emoji, description, items, favorites, onFavorite, o
           )}
         </div>
         {items.length > 0 && (
-          <button className="group flex shrink-0 items-center gap-1 text-xs font-semibold text-blue-400 transition hover:text-blue-300">
+          <button
+            onClick={onSeeAll}
+            type="button"
+            className="group flex shrink-0 items-center gap-1 text-xs font-semibold text-blue-400 transition hover:text-blue-300"
+          >
             {seeAllLabel || 'See All'}
             <Icon name="chevronRight" className="h-3.5 w-3.5 transition group-hover:translate-x-0.5" />
           </button>

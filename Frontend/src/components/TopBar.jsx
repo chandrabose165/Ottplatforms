@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { cineflickApi, getAuthToken } from '../api/cineflickApi.js'
 import Icon from './Icon.jsx'
 
 const navLinks = ['Home', 'Movies', 'Series', 'Live TV', 'Sports', 'Games', 'Kids', 'My List']
@@ -16,11 +17,45 @@ const profileLinks = [
   { icon: 'settings', label: 'Settings' },
 ]
 
-function TopBar({ search, onSearch, filters, onFiltersChange, activeNav, membership, onNavigate, onLogout }) {
+function TopBar({ search, onSearch, filters, onFiltersChange, activeNav, user, membership, onNavigate, onLogout }) {
   const [focused, setFocused] = useState(false)
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [avatarOpen, setAvatarOpen] = useState(false)
+  const [notificationsOpen, setNotificationsOpen] = useState(false)
+  const [notifications, setNotifications] = useState({ unreadCount: 0, items: [] })
   const activeFilterCount = Object.values(filters).filter((value) => value !== 'All').length
+  const displayName = user?.name || 'Varisa Chandrabose'
+  const displayEmail = user?.email || 'varisa@gmail.com'
+  const avatarInitial = displayName.trim().charAt(0).toUpperCase() || 'V'
+
+  useEffect(() => {
+    if (!getAuthToken()) return undefined
+    let cancelled = false
+    cineflickApi.getNotifications()
+      .then((res) => {
+        if (!cancelled && res) setNotifications(res)
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [user?.id])
+
+  async function markRead(id) {
+    try {
+      const updated = await cineflickApi.markNotificationRead(id)
+      if (updated) setNotifications(updated)
+    } catch {
+      // ignore if offline
+    }
+  }
+
+  async function markAllRead() {
+    try {
+      const updated = await cineflickApi.markAllNotificationsRead()
+      if (updated) setNotifications(updated)
+    } catch {
+      // ignore if offline
+    }
+  }
 
   function updateFilter(key, value) {
     onFiltersChange({ ...filters, [key]: value })
@@ -32,7 +67,7 @@ function TopBar({ search, onSearch, filters, onFiltersChange, activeNav, members
 
   function selectProfileLink(label) {
     setAvatarOpen(false)
-    if (label === 'Settings' || label === 'My List') onNavigate(label)
+    onNavigate(label)
   }
 
   return (
@@ -160,14 +195,60 @@ function TopBar({ search, onSearch, filters, onFiltersChange, activeNav, members
           )}
         </div>
 
-        <button
-          aria-label="Notifications"
-          className="relative grid h-8 w-8 shrink-0 place-items-center rounded-full text-slate-300 transition hover:bg-white/10 hover:text-white sm:h-9 sm:w-9"
-          type="button"
-        >
-          <Icon className="h-4 w-4" name="bell" />
-          <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-blue-500 ring-2 ring-midnight-950" />
-        </button>
+        <div className="relative shrink-0">
+          <button
+            aria-label="Notifications"
+            className="relative grid h-8 w-8 shrink-0 place-items-center rounded-full text-slate-300 transition hover:bg-white/10 hover:text-white sm:h-9 sm:w-9"
+            onClick={() => {
+              setAvatarOpen(false)
+              setNotificationsOpen((open) => !open)
+            }}
+            type="button"
+          >
+            <Icon className="h-4 w-4" name="bell" />
+            {(notifications.unreadCount > 0 || notifications.items.length === 0) && (
+              <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-blue-500 ring-2 ring-midnight-950" />
+            )}
+          </button>
+
+          {notificationsOpen && (
+            <div
+              className="absolute right-0 top-12 z-50 w-72 overflow-hidden rounded-2xl border border-white/[0.1] bg-[#111116]/95 shadow-2xl shadow-black/60 backdrop-blur-xl"
+              onMouseLeave={() => setNotificationsOpen(false)}
+              role="dialog"
+            >
+              <div className="flex items-center justify-between border-b border-white/[0.07] px-4 py-3">
+                <p className="text-xs font-bold text-white">Notifications</p>
+                {notifications.unreadCount > 0 && (
+                  <button
+                    className="text-[10px] font-semibold text-blue-400 hover:text-blue-300"
+                    onClick={markAllRead}
+                    type="button"
+                  >
+                    Mark all read
+                  </button>
+                )}
+              </div>
+              <div className="max-h-72 divide-y divide-white/[0.06] overflow-y-auto">
+                {notifications.items.length > 0 ? notifications.items.map((item) => (
+                  <button
+                    className={`block w-full px-4 py-3 text-left transition hover:bg-white/[0.04] ${
+                      item.read ? 'opacity-60' : ''
+                    }`}
+                    key={item.id}
+                    onClick={() => markRead(item.id)}
+                    type="button"
+                  >
+                    <p className="text-xs font-semibold text-white">{item.title}</p>
+                    <p className="mt-1 text-[11px] text-slate-400">{item.message}</p>
+                  </button>
+                )) : (
+                  <p className="px-4 py-6 text-center text-xs text-slate-500">You are all caught up.</p>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
 
         <div className="relative shrink-0">
           <button
@@ -178,7 +259,7 @@ function TopBar({ search, onSearch, filters, onFiltersChange, activeNav, members
             onClick={() => setAvatarOpen((open) => !open)}
             type="button"
           >
-            V
+            {avatarInitial}
           </button>
 
           {avatarOpen && (
@@ -188,8 +269,8 @@ function TopBar({ search, onSearch, filters, onFiltersChange, activeNav, members
               role="menu"
             >
               <div className="border-b border-white/[0.07] px-4 py-3">
-                <p className="text-sm font-bold text-white">Varisa Chandrabose</p>
-                <p className="mt-0.5 truncate text-[11px] text-slate-500">varisa@gmail.com</p>
+                <p className="text-sm font-bold text-white">{displayName}</p>
+                <p className="mt-0.5 truncate text-[11px] text-slate-500">{displayEmail}</p>
                 <span className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-red-500/15 px-2 py-0.5 text-[9px] font-bold text-red-300">
                   <Icon className="h-2.5 w-2.5" name="crown" />
                   {membership}

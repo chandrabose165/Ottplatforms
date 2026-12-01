@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { cineflickApi } from '../api/cineflickApi.js'
 import LoginForm from './LoginForm.jsx'
 import RegisterForm from './RegisterForm.jsx'
 import Icon from './Icon.jsx'
@@ -53,6 +54,7 @@ function AuthPage({ onLogin, onBack, onModeChange, initialMode = 'login' }) {
   const [mode, setMode] = useState(initialMode) // 'login' | 'register'
   const [bgIndex, setBgIndex] = useState(0)
   const [showProfiles, setShowProfiles] = useState(false)
+  const [authSession, setAuthSession] = useState(null)
   const [selectedProfile, setSelectedProfile] = useState('Person')
   const [customProfiles, setCustomProfiles] = useState([])
   const [showAddProfile, setShowAddProfile] = useState(false)
@@ -69,7 +71,12 @@ function AuthPage({ onLogin, onBack, onModeChange, initialMode = 'login' }) {
     return () => clearInterval(id)
   }, [])
 
-  function handleAuthenticated() {
+  function handleAuthenticated(authData) {
+    setAuthSession(authData || null)
+    if (Array.isArray(authData?.profiles)) {
+      const defaults = new Set(['Person', 'Family', 'Kid'])
+      setCustomProfiles(authData.profiles.filter((p) => !defaults.has(p.id)))
+    }
     setShowProfiles(true)
   }
 
@@ -105,7 +112,7 @@ function AuthPage({ onLogin, onBack, onModeChange, initialMode = 'login' }) {
     ]
     const avatars = ['🦊', '🐼', '🐯', '🐸', '🦄', '🐨', '🚀', '🌟']
 
-    function addProfile(event) {
+    async function addProfile(event) {
       event.preventDefault()
       const name = newProfileName.trim()
       if (!name) {
@@ -113,15 +120,21 @@ function AuthPage({ onLogin, onBack, onModeChange, initialMode = 'login' }) {
         return
       }
 
-      const profile = {
-        id: `custom-${Date.now()}`,
-        label: name,
-        description: 'Your personal profile',
-        avatar: selectedAvatar,
-        accent: 'from-red-500/30 to-orange-500/20',
+      try {
+        const created = await cineflickApi.createProfile({ label: name, avatar: selectedAvatar })
+        setCustomProfiles((current) => [...current, created])
+        setSelectedProfile(created.id)
+      } catch {
+        const profile = {
+          id: `custom-${Date.now()}`,
+          label: name,
+          description: 'Your personal profile',
+          avatar: selectedAvatar,
+          accent: 'from-red-500/30 to-orange-500/20',
+        }
+        setCustomProfiles((current) => [...current, profile])
+        setSelectedProfile(profile.id)
       }
-      setCustomProfiles((current) => [...current, profile])
-      setSelectedProfile(profile.id)
       setNewProfileName('')
       setProfileError('')
       setShowAddProfile(false)
@@ -218,7 +231,7 @@ function AuthPage({ onLogin, onBack, onModeChange, initialMode = 'login' }) {
 
             <button
               type="button"
-              onClick={() => onLogin(selectedProfile)}
+              onClick={() => onLogin(selectedProfile, authSession)}
               className="mt-8 h-12 w-full rounded-xl bg-blue-500 px-8 text-sm font-bold text-white shadow-lg shadow-blue-900/40 transition hover:bg-blue-400 active:scale-[0.99] sm:w-auto sm:min-w-52"
             >
               Continue to Cineflick

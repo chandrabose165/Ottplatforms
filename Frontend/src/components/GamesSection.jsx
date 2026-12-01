@@ -1,14 +1,37 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { cineflickApi } from '../api/cineflickApi.js'
 import Icon from './Icon.jsx'
-import { gameCatalog } from '../data/games.js'
+import { gameCatalog as defaultGameCatalog } from '../data/games.js'
 
 const categories = ['All games', 'Action', 'Adventure', 'Puzzle', 'Racing', 'Strategy']
 
 function GamesSection({ search }) {
+  const [games, setGames] = useState(defaultGameCatalog)
   const [activeCategory, setActiveCategory] = useState('All games')
   const [selectedGame, setSelectedGame] = useState(null)
+  const [launchStatus, setLaunchStatus] = useState('')
+
+  async function launchSelectedGame(game) {
+    try {
+      const res = await cineflickApi.launchGame(game.id)
+      setLaunchStatus(`${res.title} ${res.status} (${res.sessionId})`)
+    } catch {
+      setLaunchStatus(`${game.title} ready to play`)
+    }
+  }
+
+  useEffect(() => {
+    let cancelled = false
+    cineflickApi.getGames()
+      .then((res) => {
+        if (!cancelled && Array.isArray(res) && res.length > 0) setGames(res)
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [])
+
   const query = search.trim().toLowerCase()
-  const filteredGames = gameCatalog.filter((game) => {
+  const filteredGames = games.filter((game) => {
     const matchesCategory =
       activeCategory === 'All games' || game.category === activeCategory
     const matchesSearch =
@@ -35,27 +58,27 @@ function GamesSection({ search }) {
         </p>
       </div>
 
-      {!query && (
+      {!query && games[0] && (
         <div className="relative mb-8 min-h-[245px] overflow-hidden rounded-2xl border border-white/10 bg-midnight-800 sm:min-h-[290px]">
           <img
             alt=""
             className="absolute inset-0 h-full w-full object-cover opacity-55"
-            src={gameCatalog[0].image}
+            src={games[0].image}
           />
           <div className="absolute inset-0 bg-gradient-to-r from-midnight-950 via-midnight-950/80 to-transparent" />
           <div className="relative flex min-h-[245px] max-w-lg flex-col justify-center p-6 sm:min-h-[290px] sm:p-9">
             <span className="mb-3 w-fit rounded-full border border-blue-300/25 bg-blue-400/10 px-3 py-1 text-[9px] font-bold uppercase tracking-[0.16em] text-blue-200">
-              Just added · {gameCatalog[0].category}
+              Just added · {games[0].category}
             </span>
             <h2 className="text-3xl font-black tracking-tight text-white sm:text-4xl">
-              {gameCatalog[0].title}
+              {games[0].title}
             </h2>
             <p className="mt-2 max-w-sm text-xs leading-5 text-slate-300">
-              {gameCatalog[0].description}
+              {games[0].description}
             </p>
             <button
               className="mt-5 flex w-fit items-center gap-2 rounded-xl bg-blue-500 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-blue-400"
-              onClick={() => setSelectedGame(gameCatalog[0])}
+              onClick={() => setSelectedGame(games[0])}
               type="button"
             >
               <Icon className="h-4 w-4" name="play" />
@@ -157,7 +180,7 @@ function GamesSection({ search }) {
           aria-label={`${selectedGame.title} game details`}
           aria-modal="true"
           className="fixed inset-0 z-[60] grid place-items-center bg-black/75 p-4 backdrop-blur-sm"
-          onClick={() => setSelectedGame(null)}
+          onClick={() => { setSelectedGame(null); setLaunchStatus('') }}
           role="dialog"
         >
           <div
@@ -175,11 +198,22 @@ function GamesSection({ search }) {
               </p>
               <h2 className="mt-2 text-xl font-black text-white">{selectedGame.title}</h2>
               <p className="mt-2 text-sm leading-6 text-slate-400">{selectedGame.description}</p>
+              {launchStatus && (
+                <p className="mt-3 rounded-lg bg-green-500/15 px-3 py-2 text-xs font-semibold text-green-300">
+                  {launchStatus}
+                </p>
+              )}
               <div className="mt-5 flex items-center justify-between gap-3">
-                <span className="text-[10px] text-slate-500">Game launcher coming soon</span>
+                <button
+                  className="rounded-lg border border-white/15 px-4 py-2 text-xs font-semibold text-slate-300 transition hover:bg-white/10 hover:text-white"
+                  onClick={() => launchSelectedGame(selectedGame)}
+                  type="button"
+                >
+                  Launch game
+                </button>
                 <button
                   className="rounded-lg bg-blue-500 px-4 py-2 text-xs font-bold text-white transition hover:bg-blue-400"
-                  onClick={() => setSelectedGame(null)}
+                  onClick={() => { setSelectedGame(null); setLaunchStatus('') }}
                   type="button"
                 >
                   Got it

@@ -1,10 +1,56 @@
 import { useEffect, useState } from 'react'
+import { cineflickApi, getAuthToken } from '../api/cineflickApi.js'
 import Icon from './Icon.jsx'
 
-function MediaModal({ media, isFavorite, onClose, onFavorite }) {
+function MediaModal({ media, profileId = 'Person', initialRating = 0, isFavorite, onClose, onFavorite, onPlay, onRate, onRateComplete, onSelectMedia }) {
   const [isPlaying, setIsPlaying] = useState(false)
-  const [rating, setRating] = useState(0)
+  const [rating, setRating] = useState(initialRating)
   const [hoverRating, setHoverRating] = useState(0)
+  const [activeTab, setActiveTab] = useState('About')
+  const [downloaded, setDownloaded] = useState(false)
+  const [details, setDetails] = useState(null)
+
+  useEffect(() => {
+    if (!media?.id) return undefined
+    let cancelled = false
+    cineflickApi.getMediaDetails(media.id, profileId)
+      .then((res) => {
+        if (cancelled || !res) return
+        setDetails(res)
+        if (typeof res.userRating === 'number' && res.userRating > 0) setRating(res.userRating)
+        setDownloaded(Boolean(res.downloaded))
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [media?.id, profileId])
+
+  async function toggleDownload() {
+    if (!getAuthToken() || !media?.id) {
+      setDownloaded((v) => !v)
+      return
+    }
+    try {
+      if (downloaded) {
+        await cineflickApi.removeDownload(media.id)
+        setDownloaded(false)
+      } else {
+        await cineflickApi.addDownload(media.id, '1080p')
+        setDownloaded(true)
+      }
+    } catch {
+      // ignore if offline
+    }
+  }
+
+  function handleRate(stars) {
+    setRating(stars)
+    onRate?.(media.id, stars)
+    if (getAuthToken() && media?.id) {
+      cineflickApi.rateMedia(media.id, stars)
+        .then(() => onRateComplete?.())
+        .catch(() => {})
+    }
+  }
 
   useEffect(() => {
     const handleKey = (e) => { if (e.key === 'Escape') onClose() }
@@ -50,7 +96,13 @@ function MediaModal({ media, isFavorite, onClose, onFavorite }) {
           <div className="absolute inset-x-7 bottom-5 flex items-center gap-3 sm:inset-x-10 sm:bottom-7">
             <button
               className="flex h-11 items-center gap-2.5 rounded-full bg-blue-500 px-6 text-sm font-bold text-white transition hover:bg-blue-400"
-              onClick={() => setIsPlaying((v) => !v)}
+              onClick={() => {
+                if (onPlay) {
+                  onPlay()
+                } else {
+                  setIsPlaying((v) => !v)
+                }
+              }}
             >
               <Icon name={isPlaying ? 'pause' : 'play'} className="h-4 w-4" />
               {isPlaying ? 'Pause' : 'Play'}
@@ -62,8 +114,17 @@ function MediaModal({ media, isFavorite, onClose, onFavorite }) {
             >
               <Icon name={isFavorite ? 'check' : 'plus'} className="h-5 w-5" />
             </button>
-            <button className="grid h-11 w-11 place-items-center rounded-full border border-white/25 bg-white/10 text-white backdrop-blur transition hover:bg-white/20">
-              <Icon name="download" className="h-4 w-4" />
+            <button
+              aria-label={downloaded ? 'Remove download' : 'Download'}
+              className={`grid h-11 w-11 place-items-center rounded-full border backdrop-blur transition ${
+                downloaded
+                  ? 'border-green-400/50 bg-green-500/20 text-green-300'
+                  : 'border-white/25 bg-white/10 text-white hover:bg-white/20'
+              }`}
+              onClick={toggleDownload}
+              type="button"
+            >
+              <Icon name={downloaded ? 'check' : 'download'} className="h-4 w-4" />
             </button>
           </div>
         </div>
@@ -96,7 +157,7 @@ function MediaModal({ media, isFavorite, onClose, onFavorite }) {
               {media.genre}
             </span>
             <span className="rounded-full bg-white/[0.06] px-3 py-1 text-[11px] text-slate-400">
-              Hindi · English
+              {media.languages?.length ? media.languages.join(' · ') : 'Hindi · English'}
             </span>
             <span className="rounded-full bg-white/[0.06] px-3 py-1 text-[11px] text-slate-400">
               Subtitles
@@ -113,7 +174,7 @@ function MediaModal({ media, isFavorite, onClose, onFavorite }) {
               {[1, 2, 3, 4, 5].map((s) => (
                 <button
                   key={s}
-                  onClick={() => setRating(s)}
+                  onClick={() => handleRate(s)}
                   onMouseEnter={() => setHoverRating(s)}
                   onMouseLeave={() => setHoverRating(0)}
                   className="transition"
@@ -140,7 +201,9 @@ function MediaModal({ media, isFavorite, onClose, onFavorite }) {
               {['About', 'Cast', 'Trailers', 'Similar'].map((t) => (
                 <button
                   key={t}
-                  className={t === 'About'
+                  onClick={() => setActiveTab(t)}
+                  type="button"
+                  className={activeTab === t
                     ? 'border-b-2 border-blue-500 pb-2 text-white'
                     : 'pb-2 text-slate-500 hover:text-white'}
                 >
@@ -148,6 +211,69 @@ function MediaModal({ media, isFavorite, onClose, onFavorite }) {
                 </button>
               ))}
             </div>
+
+            {activeTab === 'About' && (
+              <div className="mt-4 grid gap-2 text-xs text-slate-400 sm:grid-cols-2">
+                <p><span className="text-slate-500">Genre:</span> {media.genre}</p>
+                <p><span className="text-slate-500">Release Year:</span> {media.year}</p>
+                <p><span className="text-slate-500">Audio:</span> {media.languages?.join(', ') || 'English'}</p>
+                <p><span className="text-slate-500">Duration:</span> {media.duration}</p>
+              </div>
+            )}
+
+            {activeTab === 'Cast' && (
+              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                {(details?.cast || []).map((member) => (
+                  <div className="flex items-center gap-3 rounded-xl border border-white/[0.06] bg-white/[0.03] p-3" key={member.name}>
+                    <span className="grid h-9 w-9 place-items-center rounded-full bg-blue-500/20 text-xs font-bold text-blue-300">
+                      {member.initial}
+                    </span>
+                    <div>
+                      <p className="text-xs font-semibold text-white">{member.name}</p>
+                      <p className="text-[11px] text-slate-500">{member.role}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {activeTab === 'Trailers' && (
+              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                {(details?.trailers || []).map((tr) => (
+                  <button
+                    className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-white/[0.03] p-3 text-left transition hover:border-blue-500/40"
+                    key={tr.id}
+                    onClick={() => onPlay?.()}
+                    type="button"
+                  >
+                    <div>
+                      <p className="text-xs font-semibold text-white">{tr.title}</p>
+                      <p className="mt-0.5 text-[10px] text-slate-500">{tr.type} · {tr.duration}</p>
+                    </div>
+                    <Icon name="play" className="h-4 w-4 text-blue-400" />
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {activeTab === 'Similar' && (
+              <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                {(details?.similar || []).map((sim) => (
+                  <button
+                    className="flex items-center gap-2.5 rounded-xl border border-white/[0.06] bg-white/[0.03] p-2 text-left transition hover:border-white/25"
+                    key={sim.id}
+                    onClick={() => onSelectMedia?.(sim)}
+                    type="button"
+                  >
+                    <img alt={sim.title} className="h-12 w-9 rounded object-cover" src={sim.image} />
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-semibold text-white">{sim.title}</p>
+                      <p className="text-[10px] text-slate-500">{sim.genre} · {sim.year}</p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </div>

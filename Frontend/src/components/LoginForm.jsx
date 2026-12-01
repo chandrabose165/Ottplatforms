@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { cineflickApi, setAuthToken } from '../api/cineflickApi.js'
 import Icon from './Icon.jsx'
 
 function InputField({ label, name, type = 'text', placeholder, value, onChange, error, icon }) {
@@ -50,10 +51,68 @@ function LoginForm({ onLogin, onSwitch }) {
   const [remember, setRemember] = useState(false)
   const [loading, setLoading] = useState(false)
   const [success, setSuccess] = useState(false)
+  const [apiError, setApiError] = useState('')
+  const [showReset, setShowReset] = useState(false)
+  const [resetForm, setResetForm] = useState({ email: '', code: '', newPassword: '', generatedCode: '', status: '' })
+
+  async function handleForgotSubmit(e) {
+    e.preventDefault()
+    setApiError('')
+    const targetEmail = (resetForm.email || form.email).trim()
+    if (!targetEmail) {
+      setApiError('Enter your email address to reset password.')
+      return
+    }
+    try {
+      const res = await cineflickApi.forgotPassword({ email: targetEmail })
+      setResetForm((prev) => ({
+        ...prev,
+        email: targetEmail,
+        generatedCode: res.resetCode || '',
+        code: res.resetCode || '',
+        status: res.message || 'Reset code generated.',
+      }))
+    } catch (error) {
+      setApiError(error.message || 'Could not generate reset code.')
+    }
+  }
+
+  async function handleResetPassword(e) {
+    e.preventDefault()
+    setApiError('')
+    try {
+      const res = await cineflickApi.resetPassword({
+        email: resetForm.email.trim(),
+        resetCode: resetForm.code.trim(),
+        newPassword: resetForm.newPassword,
+      })
+      setShowReset(false)
+      setForm((prev) => ({ ...prev, email: resetForm.email, password: '' }))
+      setResetForm({ email: '', code: '', newPassword: '', generatedCode: '', status: res.message || 'Password updated.' })
+    } catch (error) {
+      setApiError(error.message || 'Unable to reset password.')
+    }
+  }
+
+  async function handleSocialLogin(provider) {
+    setLoading(true)
+    setApiError('')
+    try {
+      const authData = await cineflickApi.oauthLogin({ provider })
+      setAuthToken(authData.token)
+      setLoading(false)
+      setSuccess(true)
+      setTimeout(() => onLogin(authData), 400)
+    } catch (error) {
+      setLoading(false)
+      setApiError(error.message || `Unable to continue with ${provider}.`)
+    }
+  }
 
   function update(e) {
     setForm((f) => ({ ...f, [e.target.name]: e.target.value }))
     setErrors((er) => ({ ...er, [e.target.name]: '' }))
+    setApiError('')
   }
 
   function validate() {
@@ -70,10 +129,24 @@ function LoginForm({ onLogin, onSwitch }) {
     const errs = validate()
     if (Object.keys(errs).length) { setErrors(errs); return }
     setLoading(true)
-    await new Promise((r) => setTimeout(r, 1400))
-    setLoading(false)
-    setSuccess(true)
-    setTimeout(onLogin, 800)
+    setApiError('')
+    try {
+      const authData = await cineflickApi.login({
+        email: form.email.trim(),
+        password: form.password,
+        remember,
+      })
+      setAuthToken(authData.token)
+      setLoading(false)
+      setSuccess(true)
+      setTimeout(() => onLogin(authData), 500)
+    } catch (error) {
+      setLoading(false)
+      if (error.errors) {
+        setErrors((prev) => ({ ...prev, ...error.errors }))
+      }
+      setApiError(error.message || 'Unable to sign in. Please check your credentials.')
+    }
   }
 
   if (success) {
@@ -132,12 +205,75 @@ function LoginForm({ onLogin, onSwitch }) {
           </div>
           <span className="text-xs text-slate-400">Remember me</span>
         </label>
-        <button type="button" className="text-xs font-semibold text-blue-400 transition hover:text-blue-300">
-          Forgot password?
+        <button
+          type="button"
+          onClick={() => {
+            setApiError('')
+            setResetForm((prev) => ({ ...prev, email: form.email || prev.email, generatedCode: '', status: '' }))
+            setShowReset((v) => !v)
+          }}
+          className="text-xs font-semibold text-blue-400 transition hover:text-blue-300"
+        >
+          {showReset ? 'Back to sign in' : 'Forgot password?'}
         </button>
       </div>
 
+      {showReset && (
+        <div className="space-y-3 rounded-2xl border border-white/10 bg-white/[0.04] p-4">
+          <p className="text-xs font-bold text-white">Reset Password</p>
+          <input
+            type="email"
+            placeholder="Account email"
+            value={resetForm.email}
+            onChange={(e) => setResetForm((p) => ({ ...p, email: e.target.value }))}
+            className="h-10 w-full rounded-xl border border-white/10 bg-white/[0.05] px-3 text-xs text-white outline-none focus:border-blue-500/70"
+          />
+          {!resetForm.generatedCode ? (
+            <button
+              type="button"
+              onClick={handleForgotSubmit}
+              className="w-full rounded-xl bg-blue-500/80 py-2 text-xs font-bold text-white transition hover:bg-blue-500"
+            >
+              Send Reset Code
+            </button>
+          ) : (
+            <>
+              <p className="text-[11px] text-green-300">
+                {resetForm.status} Code: <span className="font-bold">{resetForm.generatedCode}</span>
+              </p>
+              <input
+                type="text"
+                placeholder="6-digit reset code"
+                value={resetForm.code}
+                onChange={(e) => setResetForm((p) => ({ ...p, code: e.target.value }))}
+                className="h-10 w-full rounded-xl border border-white/10 bg-white/[0.05] px-3 text-xs text-white outline-none focus:border-blue-500/70"
+              />
+              <input
+                type="password"
+                placeholder="New password (min. 6 chars)"
+                value={resetForm.newPassword}
+                onChange={(e) => setResetForm((p) => ({ ...p, newPassword: e.target.value }))}
+                className="h-10 w-full rounded-xl border border-white/10 bg-white/[0.05] px-3 text-xs text-white outline-none focus:border-blue-500/70"
+              />
+              <button
+                type="button"
+                onClick={handleResetPassword}
+                className="w-full rounded-xl bg-blue-500 py-2 text-xs font-bold text-white transition hover:bg-blue-400"
+              >
+                Update Password
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
       {/* Submit */}
+      {apiError && (
+        <p className="flex items-center gap-1.5 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+          <Icon name="info" className="h-3.5 w-3.5 shrink-0" />
+          {apiError}
+        </p>
+      )}
       <button
         type="submit"
         disabled={loading}
@@ -174,6 +310,8 @@ function LoginForm({ onLogin, onSwitch }) {
           <button
             key={s.label}
             type="button"
+            disabled={loading}
+            onClick={() => handleSocialLogin(s.label)}
             className={`flex h-10 items-center justify-center gap-2 rounded-xl border border-white/[0.1] bg-white/[0.04] text-xs font-semibold text-slate-400 transition ${s.color}`}
           >
             {s.label}

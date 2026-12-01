@@ -7,7 +7,10 @@ function MediaCard({ media, isFavorite, onSelect, onFavorite }) {
   return (
     <article className="group relative shrink-0 w-[160px] sm:w-[180px] cursor-pointer">
       {/* Thumbnail */}
-      <div className="relative overflow-hidden rounded-xl aspect-[2/3] bg-slate-800">
+      <div
+        onClick={onSelect}
+        className="relative overflow-hidden rounded-xl aspect-[2/3] bg-slate-800"
+      >
         {imageFailed ? (
           <div
             aria-label={`${media.title} artwork unavailable`}
@@ -33,7 +36,7 @@ function MediaCard({ media, isFavorite, onSelect, onFavorite }) {
         {/* Hover Controls */}
         <div className="absolute inset-0 flex flex-col justify-end p-3 opacity-0 transition-opacity duration-300 group-hover:opacity-100">
           <button
-            onClick={onSelect}
+            onClick={(e) => { e.stopPropagation(); onSelect() }}
             className="mb-2 flex h-10 w-10 items-center justify-center rounded-full bg-blue-500 text-white shadow-lg shadow-blue-900/50 transition hover:bg-blue-400 active:scale-95"
           >
             <Icon name="play" className="h-4 w-4" />

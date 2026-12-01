@@ -229,7 +229,7 @@ export const catalog = [
     type: 'Movie',
     duration: '2h 11m',
     progress: 0,
-    image: img('photo-1532906619279-a4b7267faa66'),
+    image: img('photo-1485846234645-a62644f84728'),
   },
   {
     id: 'oppenheimer',

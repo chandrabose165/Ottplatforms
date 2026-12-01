@@ -1,25 +1,11 @@
 import { useState, useEffect, useRef } from 'react'
+import { cineflickApi } from '../api/cineflickApi.js'
 import Icon from './Icon.jsx'
-import { catalog, featuredTitles, subscriptionPlans } from '../data/catalog.js'
-
-/* ─── Spotlight titles shown in the right panel of the hero ─── */
-const spotlightSidebar = [
-  catalog.find((t) => t.id === 'dune-two'),
-  catalog.find((t) => t.id === 'oppenheimer'),
-  catalog.find((t) => t.id === 'interstellar'),
-].filter(Boolean)
-
-/* ─── Trending row ─── */
-const trendingTitles = [
-  catalog.find((t) => t.id === 'dune-two'),
-  catalog.find((t) => t.id === 'oppenheimer'),
-  catalog.find((t) => t.id === 'interstellar'),
-  catalog.find((t) => t.id === 'inception'),
-  catalog.find((t) => t.id === 'joker'),
-  catalog.find((t) => t.id === 'top-gun'),
-  catalog.find((t) => t.id === 'avatar-2'),
-  catalog.find((t) => t.id === 'the-boys'),
-].filter(Boolean)
+import {
+  catalog as defaultCatalog,
+  featuredTitles as defaultFeaturedTitles,
+  subscriptionPlans as defaultSubscriptionPlans,
+} from '../data/catalog.js'
 
 /* ─── Categories ─── */
 const categories = [
@@ -30,13 +16,6 @@ const categories = [
   { label: 'Sci-fi',      emoji: '🚀' },
   { label: 'Thriller',    emoji: '🔪' },
   { label: 'Documentary', emoji: '🎬' },
-]
-
-const categoryTitles = [
-  ...catalog,
-  ...featuredTitles.filter((featured) =>
-    !catalog.some((title) => title.id === featured.id)
-  ),
 ]
 
 /* ─── Star rating helper ─── */
@@ -64,9 +43,71 @@ function compactLanguages(languages = []) {
     : languages[0]
 }
 
-export default function LandingPage({ onAuthSelect }) {
+export default function LandingPage({
+  onAuthSelect,
+  catalog = defaultCatalog,
+  featuredTitles = defaultFeaturedTitles,
+  subscriptionPlans = defaultSubscriptionPlans,
+}) {
   const [heroIndex, setHeroIndex] = useState(0)
+  const [supportModal, setSupportModal] = useState(null)
+  const [contactForm, setContactForm] = useState({ name: '', email: '', subject: '', message: '' })
+  const [contactNotice, setContactNotice] = useState('')
   const trendingRef = useRef(null)
+
+  async function openSupportPage(label) {
+    const slug = label.toLowerCase().replace(/\s+/g, '-')
+    setContactNotice('')
+    try {
+      const page = await cineflickApi.getSupportPage(slug)
+      setSupportModal(page)
+    } catch {
+      setSupportModal({
+        slug,
+        title: label,
+        summary: `Cineflick ${label}`,
+        sections: ['Please ensure the backend is running on port 8080 for full support resources.'],
+      })
+    }
+  }
+
+  async function submitContactForm(event) {
+    event.preventDefault()
+    try {
+      await cineflickApi.submitPublicContact({
+        ...contactForm,
+        category: 'Landing Contact',
+      })
+      setContactNotice('Message sent! Our support team will reply soon.')
+      setContactForm({ name: '', email: '', subject: '', message: '' })
+    } catch (err) {
+      setContactNotice(err.message || 'Unable to send message.')
+    }
+  }
+
+  const spotlightSidebar = [
+    catalog.find((t) => t.id === 'dune-two'),
+    catalog.find((t) => t.id === 'oppenheimer'),
+    catalog.find((t) => t.id === 'interstellar'),
+  ].filter(Boolean)
+
+  const trendingTitles = [
+    catalog.find((t) => t.id === 'dune-two'),
+    catalog.find((t) => t.id === 'oppenheimer'),
+    catalog.find((t) => t.id === 'interstellar'),
+    catalog.find((t) => t.id === 'inception'),
+    catalog.find((t) => t.id === 'joker'),
+    catalog.find((t) => t.id === 'top-gun'),
+    catalog.find((t) => t.id === 'avatar-2'),
+    catalog.find((t) => t.id === 'the-boys'),
+  ].filter(Boolean)
+
+  const categoryTitles = [
+    ...catalog,
+    ...featuredTitles.filter((featured) =>
+      !catalog.some((title) => title.id === featured.id)
+    ),
+  ]
 
   /* Auto-rotate hero every 5 s */
   useEffect(() => {
@@ -75,9 +116,9 @@ export default function LandingPage({ onAuthSelect }) {
       5000,
     )
     return () => clearInterval(id)
-  }, [])
+  }, [featuredTitles.length])
 
-  const hero = featuredTitles[heroIndex]
+  const hero = featuredTitles[heroIndex] || featuredTitles[0]
 
   function scrollTrending(dir) {
     if (!trendingRef.current) return
@@ -550,7 +591,7 @@ export default function LandingPage({ onAuthSelect }) {
             </a>
             <div className="flex flex-wrap justify-center gap-5 text-xs text-slate-500">
               {['Privacy Policy', 'Terms of Service', 'Help Centre', 'Contact Us'].map((l) => (
-                <button key={l} className="transition hover:text-slate-200" type="button">
+                <button key={l} onClick={() => openSupportPage(l)} className="transition hover:text-slate-200" type="button">
                   {l}
                 </button>
               ))}
@@ -568,6 +609,79 @@ export default function LandingPage({ onAuthSelect }) {
           </p>
         </div>
       </footer>
+
+      {supportModal && (
+        <div
+          aria-modal="true"
+          className="fixed inset-0 z-50 grid place-items-center bg-black/75 p-4 backdrop-blur-sm"
+          onClick={() => setSupportModal(null)}
+          role="dialog"
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl border border-white/10 bg-[#111116] p-6 text-left shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-red-400">Cineflick</p>
+                <h2 className="mt-1 text-xl font-black text-white">{supportModal.title}</h2>
+              </div>
+              <button
+                aria-label="Close modal"
+                className="grid h-8 w-8 place-items-center rounded-full bg-white/10 text-slate-300 hover:text-white"
+                onClick={() => setSupportModal(null)}
+                type="button"
+              >
+                <Icon name="close" className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mt-2 text-xs text-slate-400">{supportModal.summary}</p>
+            <ul className="mt-4 space-y-2 text-xs leading-5 text-slate-300">
+              {supportModal.sections?.map((line) => (
+                <li className="rounded-xl border border-white/[0.06] bg-white/[0.03] px-3 py-2.5" key={line}>
+                  {line}
+                </li>
+              ))}
+            </ul>
+            {supportModal.slug === 'contact-us' && (
+              <form className="mt-4 space-y-2.5" onSubmit={submitContactForm}>
+                <input
+                  className="h-10 w-full rounded-xl border border-white/10 bg-white/[0.05] px-3 text-xs text-white outline-none"
+                  placeholder="Your name"
+                  value={contactForm.name}
+                  onChange={(e) => setContactForm((p) => ({ ...p, name: e.target.value }))}
+                />
+                <input
+                  className="h-10 w-full rounded-xl border border-white/10 bg-white/[0.05] px-3 text-xs text-white outline-none"
+                  placeholder="Your email"
+                  required
+                  type="email"
+                  value={contactForm.email}
+                  onChange={(e) => setContactForm((p) => ({ ...p, email: e.target.value }))}
+                />
+                <input
+                  className="h-10 w-full rounded-xl border border-white/10 bg-white/[0.05] px-3 text-xs text-white outline-none"
+                  placeholder="Subject"
+                  required
+                  value={contactForm.subject}
+                  onChange={(e) => setContactForm((p) => ({ ...p, subject: e.target.value }))}
+                />
+                <textarea
+                  className="min-h-20 w-full rounded-xl border border-white/10 bg-white/[0.05] px-3 py-2 text-xs text-white outline-none"
+                  placeholder="How can we help?"
+                  required
+                  value={contactForm.message}
+                  onChange={(e) => setContactForm((p) => ({ ...p, message: e.target.value }))}
+                />
+                {contactNotice && <p className="text-xs text-green-400">{contactNotice}</p>}
+                <button className="w-full rounded-xl bg-red-600 py-2.5 text-xs font-bold text-white hover:bg-red-500" type="submit">
+                  Send Message
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
 
     </div>
   )

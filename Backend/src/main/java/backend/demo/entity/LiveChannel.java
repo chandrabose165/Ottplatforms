@@ -1,0 +1,74 @@
+package backend.demo.entity;
+
+import jakarta.persistence.*;
+
+@Entity
+@Table(name = "live_channels")
+public class LiveChannel {
+
+    @Id
+    private Long id;
+
+    @Column(nullable = false, length = 100)
+    private String name;
+
+    @Column(nullable = false, length = 60)
+    private String category;
+
+    @Column(nullable = false, length = 30)
+    private String viewers;
+
+    @Column(nullable = false, length = 80)
+    private String color;
+
+    @Column(nullable = false)
+    private boolean live = true;
+
+    public Long getId() {
+        return id;
+    }
+
+    public void setId(Long id) {
+        this.id = id;
+    }
+
+    public String getName() {
+        return name;
+    }
+
+    public void setName(String name) {
+        this.name = name;
+    }
+
+    public String getCategory() {
+        return category;
+    }
+
+    public void setCategory(String category) {
+        this.category = category;
+    }
+
+    public String getViewers() {
+        return viewers;
+    }
+
+    public void setViewers(String viewers) {
+        this.viewers = viewers;
+    }
+
+    public String getColor() {
+        return color;
+    }
+
+    public void setColor(String color) {
+        this.color = color;
+    }
+
+    public boolean isLive() {
+        return live;
+    }
+
+    public void setLive(boolean live) {
+        this.live = live;
+    }
+}
