@@ -1,0 +1,123 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", "Manrope", ui-sans-serif, system-ui, sans-serif;
+  --color-midnight-950: #0a0a0f;
+  --color-midnight-900: #111116;
+  --color-midnight-800: #1b1b22;
+
+  --color-blue-50: #fef2f2;
+  --color-blue-100: #fee2e2;
+  --color-blue-200: #fecaca;
+  --color-blue-300: #fca5a5;
+  --color-blue-400: #f87171;
+  --color-blue-500: #ef4444;
+  --color-blue-600: #dc2626;
+  --color-blue-700: #b91c1c;
+  --color-blue-800: #991b1b;
+  --color-blue-900: #7f1d1d;
+  --color-blue-950: #450a0a;
+
+  --color-violet-400: #f87171;
+  --color-violet-500: #ef4444;
+  --color-violet-600: #dc2626;
+  --color-violet-700: #b91c1c;
+  --color-violet-900: #7f1d1d;
+  --color-purple-700: #b91c1c;
+  --color-purple-900: #7f1d1d;
+
+  --color-amber-50: #fffaf0;
+  --color-amber-100: #fbf0d7;
+  --color-amber-200: #f3e1b5;
+  --color-amber-300: #ead39a;
+  --color-amber-400: #dfc27e;
+  --color-amber-500: #c9a960;
+  --color-amber-600: #a9894b;
+  --color-amber-700: #82683a;
+  --color-amber-800: #5c4a2d;
+  --color-amber-900: #3c311f;
+  --color-amber-950: #261f15;
+}
+
+:root {
+  font-family: var(--font-sans);
+  color: #f4f4f5;
+  background: #0a0a0f;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-optical-sizing: auto;
+  font-weight: 400;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+  background: #0a0a0f;
+}
+
+button,
+input,
+select {
+  font: inherit;
+}
+
+select {
+  color-scheme: dark;
+}
+
+select option {
+  color: #f4f4f5;
+  background-color: #111116;
+}
+
+select option:checked {
+  color: #fff;
+  background-color: #7f1d1d;
+}
+
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+input:-webkit-autofill:active {
+  -webkit-box-shadow: 0 0 0 1000px #1b1b22 inset;
+  -webkit-text-fill-color: #f4f4f5;
+  caret-color: #f4f4f5;
+}
+
+button {
+  cursor: pointer;
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #3b171a;
+  border-radius: 100px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #ef4444;
+}
+
+/* Text selection */
+::selection {
+  color: #0a0a0f;
+  background: #ead39a;
+}
+
+/* Smooth scroll */
+html {
+  scroll-behavior: smooth;
+}
