@@ -37,7 +37,7 @@ public class MediaItem {
     @Column(nullable = false, length = 10)
     private String rating;
 
-    @Column(length = 10)
+    @Column(length = 30)
     private String imdb;
 
     @Column(name = "media_type", nullable = false, length = 20)
@@ -162,6 +162,39 @@ public class MediaItem {
 
     @Column(length = 30)
     private String targetAgeGroup;
+
+    @Column(nullable = false, length = 20, columnDefinition = "varchar(20) default 'FREE'")
+    private String accessTier = "FREE";
+
+    @Column
+    private Integer purchasePrice;
+
+    @Column
+    private Integer rentalPrice;
+
+    @Column
+    private Integer rentalHours = 48;
+
+    @Column(name = "publish_at")
+    private Instant publishAt;
+
+    @Column(name = "available_until")
+    private Instant availableUntil;
+
+    @Column(name = "intro_start_seconds")
+    private Integer introStartSeconds;
+
+    @Column(name = "intro_end_seconds")
+    private Integer introEndSeconds;
+
+    @Column(name = "recap_start_seconds")
+    private Integer recapStartSeconds;
+
+    @Column(name = "recap_end_seconds")
+    private Integer recapEndSeconds;
+
+    @Column(name = "credits_start_seconds")
+    private Integer creditsStartSeconds;
 
     public String getId() {
         return id;
@@ -321,6 +354,40 @@ public class MediaItem {
 
     public void setPublished(boolean published) {
         this.published = published;
+    }
+
+    public Instant getPublishAt() {
+        return publishAt;
+    }
+
+    public void setPublishAt(Instant publishAt) {
+        this.publishAt = publishAt;
+    }
+
+    public Instant getAvailableUntil() {
+        return availableUntil;
+    }
+
+    public void setAvailableUntil(Instant availableUntil) {
+        this.availableUntil = availableUntil;
+    }
+
+    /**
+     * Returns true when this title is published, its scheduled publish time (if any) has arrived,
+     * and its availability ending time (if any) has not yet passed.
+     */
+    public boolean isAvailableToUsers() {
+        return isAvailableToUsersAt(Instant.now());
+    }
+
+    public boolean isAvailableToUsersAt(Instant now) {
+        if (!published) {
+            return false;
+        }
+        if (publishAt != null && publishAt.isAfter(now)) {
+            return false;
+        }
+        return availableUntil == null || availableUntil.isAfter(now);
     }
 
     public boolean isKidsFriendly() {
@@ -553,5 +620,77 @@ public class MediaItem {
 
     public void setTargetAgeGroup(String targetAgeGroup) {
         this.targetAgeGroup = targetAgeGroup;
+    }
+
+    public String getAccessTier() {
+        return accessTier;
+    }
+
+    public void setAccessTier(String accessTier) {
+        this.accessTier = accessTier;
+    }
+
+    public Integer getPurchasePrice() {
+        return purchasePrice;
+    }
+
+    public void setPurchasePrice(Integer purchasePrice) {
+        this.purchasePrice = purchasePrice;
+    }
+
+    public Integer getRentalPrice() {
+        return rentalPrice;
+    }
+
+    public void setRentalPrice(Integer rentalPrice) {
+        this.rentalPrice = rentalPrice;
+    }
+
+    public Integer getRentalHours() {
+        return rentalHours;
+    }
+
+    public void setRentalHours(Integer rentalHours) {
+        this.rentalHours = rentalHours;
+    }
+
+    public Integer getIntroStartSeconds() {
+        return introStartSeconds;
+    }
+
+    public void setIntroStartSeconds(Integer introStartSeconds) {
+        this.introStartSeconds = introStartSeconds;
+    }
+
+    public Integer getIntroEndSeconds() {
+        return introEndSeconds;
+    }
+
+    public void setIntroEndSeconds(Integer introEndSeconds) {
+        this.introEndSeconds = introEndSeconds;
+    }
+
+    public Integer getRecapStartSeconds() {
+        return recapStartSeconds;
+    }
+
+    public void setRecapStartSeconds(Integer recapStartSeconds) {
+        this.recapStartSeconds = recapStartSeconds;
+    }
+
+    public Integer getRecapEndSeconds() {
+        return recapEndSeconds;
+    }
+
+    public void setRecapEndSeconds(Integer recapEndSeconds) {
+        this.recapEndSeconds = recapEndSeconds;
+    }
+
+    public Integer getCreditsStartSeconds() {
+        return creditsStartSeconds;
+    }
+
+    public void setCreditsStartSeconds(Integer creditsStartSeconds) {
+        this.creditsStartSeconds = creditsStartSeconds;
     }
 }

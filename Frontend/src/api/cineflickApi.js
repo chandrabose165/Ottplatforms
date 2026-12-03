@@ -1,5 +1,5 @@
 const AUTH_TOKEN_KEY = 'cineflick.token'
-const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api'
+const API_BASE = import.meta.env?.VITE_API_BASE_URL || '/api'
 
 export function getAuthToken() {
   return localStorage.getItem(AUTH_TOKEN_KEY)
@@ -13,9 +13,9 @@ export function setAuthToken(token) {
   }
 }
 
-async function request(path, { method = 'GET', body, auth = true } = {}) {
-  const headers = {}
-  if (body !== undefined) {
+async function request(path, { method = 'GET', body, auth = true, headers: extraHeaders } = {}) {
+  const headers = { ...(extraHeaders || {}) }
+  if (body !== undefined && !headers['Content-Type']) {
     headers['Content-Type'] = 'application/json'
   }
   const token = auth ? getAuthToken() : null
@@ -103,6 +103,9 @@ async function fetchTextWithAuth(urlOrPath) {
 }
 
 export const cineflickApi = {
+  getGuestPreviewUrl: (assetKey) =>
+    `${API_BASE.replace(/\/$/, '')}/media-assets/${encodeURIComponent(assetKey)}/preview/guest_preview.mp4`,
+
   // Health & Diagnostics
   health: () => request('/health', { auth: false }),
 
@@ -167,12 +170,18 @@ export const cineflickApi = {
     request(`/episodes/${episodeId}/stream?profileId=${encodeURIComponent(profileId)}`),
   updateEpisodeProgress: (episodeId, payload) =>
     request(`/episodes/${episodeId}/progress`, { method: 'PUT', body: payload }),
+  updateEpisodeTracks: (episodeId, payload) =>
+    request(`/episodes/${episodeId}/tracks`, { method: 'PUT', body: payload }),
   getHomeFeed: (profileId = 'Person', genre = 'All') =>
     request(`/catalog/home?profileId=${encodeURIComponent(profileId)}&genre=${encodeURIComponent(genre)}`),
   getMediaDetails: (id, profileId = 'Person') =>
     request(`/catalog/${encodeURIComponent(id)}/details?profileId=${encodeURIComponent(profileId)}`),
   getGames: (category = 'All games', q = '') =>
     request(`/games?category=${encodeURIComponent(category)}&q=${encodeURIComponent(q)}`, { auth: false }),
+  getGameCategories: () =>
+    request('/games/categories', { auth: false }),
+  getGameById: (id) =>
+    request(`/games/${encodeURIComponent(id)}`, { auth: false }),
   getGameHistory: (profileId = 'Person') =>
     request(`/games/history?profileId=${encodeURIComponent(profileId)}`),
   launchGame: (id, profileId = 'Person') =>
@@ -182,6 +191,10 @@ export const cineflickApi = {
     if (q) qs.set('q', q)
     return request(`/live-tv/channels?${qs.toString()}`, { auth: false })
   },
+  getLiveChannel: (id) =>
+    request(`/live-tv/channels/${encodeURIComponent(id)}`, { auth: false }),
+  getLiveChannelStream: (id) =>
+    request(`/live-tv/channels/${encodeURIComponent(id)}/stream`),
   getLivePrograms: (channelId) =>
     request(`/live-tv/programs${channelId ? `?channelId=${channelId}` : ''}`, { auth: false }),
   watchLiveChannel: (id) =>
@@ -197,6 +210,8 @@ export const cineflickApi = {
     if (tournamentId) qs.set('tournamentId', tournamentId)
     return request(`/sports/matches?${qs.toString()}`, { auth: false })
   },
+  getSportsMatch: (eventId) =>
+    request(`/sports/matches/${encodeURIComponent(eventId)}`, { auth: false }),
   getSportsStream: (eventId) =>
     request(`/sports/matches/${encodeURIComponent(eventId)}/stream`),
   getExternalSportsStatus: () =>
@@ -233,11 +248,43 @@ export const cineflickApi = {
   rateMedia: (mediaId, rating) =>
     request(`/ratings/${encodeURIComponent(mediaId)}`, { method: 'PUT', body: { rating } }),
 
-  // Subscriptions & Plans
+  // Subscriptions, Plans & Razorpay Payments
   getPlans: () => request('/plans', { auth: false }),
   getCurrentSubscription: () => request('/subscriptions/current'),
-  activateSubscription: (payload) =>
-    request('/subscriptions/activate', { method: 'POST', body: payload }),
+  getSubscriptionManagement: () => request('/subscriptions/manage'),
+  cancelSubscription: (cancelAtPeriodEnd = true) =>
+    request('/subscriptions/cancel', { method: 'POST', body: { cancelAtPeriodEnd } }),
+  changeSubscriptionPlan: (payload, idempotencyKey) =>
+    request('/subscriptions/change-plan', {
+      method: 'POST',
+      body: payload,
+      headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+    }),
+  getPaymentConfig: () => request('/payments/config', { auth: false }),
+  createPaymentOrder: (payload, idempotencyKey) =>
+    request('/payments/orders', {
+      method: 'POST',
+      body: payload,
+      headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+    }),
+  createSubscriptionCheckout: (payload, idempotencyKey) =>
+    request('/payments/subscriptions', {
+      method: 'POST',
+      body: payload,
+      headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+    }),
+  verifyPayment: (payload) =>
+    request('/payments/verify', { method: 'POST', body: payload }),
+  markPaymentFailed: (payload) =>
+    request('/payments/fail', { method: 'POST', body: payload }),
+  getPaymentStatus: (transactionId) =>
+    request(`/payments/${encodeURIComponent(transactionId)}/status`),
+  getTransactionRefunds: (transactionId) =>
+    request(`/payments/${encodeURIComponent(transactionId)}/refunds`),
+  getPaymentHistory: () => request('/payments/history'),
+  getUserPurchases: () => request('/payments/purchases'),
+  checkMediaEntitlement: (mediaId) =>
+    request(`/payments/entitlements/${encodeURIComponent(mediaId)}`),
 
   // Viewing Preferences
   getPreferences: () => request('/settings/preferences'),
@@ -272,6 +319,7 @@ export const cineflickApi = {
     request('/parental-controls/verify-pin', { method: 'POST', body: { pin } }),
 
   // Support & Footer Pages
+  getSupportPages: () => request('/support/pages', { auth: false }),
   getSupportPage: (slug) => request(`/support/pages/${encodeURIComponent(slug)}`, { auth: false }),
   getFaq: () => request('/support/faq', { auth: false }),
   getSupportTickets: () => request('/support/tickets'),
@@ -296,6 +344,8 @@ export const cineflickApi = {
     uploadWithProgress(`/admin/content/${encodeURIComponent(id)}/poster`, formData, onProgress),
   uploadAdminContentBackdrop: (id, formData, onProgress) =>
     uploadWithProgress(`/admin/content/${encodeURIComponent(id)}/backdrop`, formData, onProgress),
+  uploadAdminContentThumbnail: (id, formData, onProgress) =>
+    uploadWithProgress(`/admin/content/${encodeURIComponent(id)}/thumbnail`, formData, onProgress),
   uploadAdminContentTrailer: (id, formData, onProgress) =>
     uploadWithProgress(`/admin/content/${encodeURIComponent(id)}/trailer`, formData, onProgress),
   // Admin Series / Seasons / Episodes
@@ -307,6 +357,10 @@ export const cineflickApi = {
     request(`/admin/seasons/${seasonId}`, { method: 'PUT', body: payload }),
   deleteAdminSeason: (seasonId) =>
     request(`/admin/seasons/${seasonId}`, { method: 'DELETE' }),
+  getAdminEpisodes: (seasonId) =>
+    request(`/admin/seasons/${seasonId}/episodes`),
+  getAdminEpisode: (episodeId) =>
+    request(`/admin/episodes/${episodeId}`),
   createAdminEpisode: (seasonId, formData, onProgress) =>
     uploadWithProgress(`/admin/seasons/${seasonId}/episodes`, formData, onProgress),
   updateAdminEpisode: (episodeId, payload) =>
@@ -335,6 +389,8 @@ export const cineflickApi = {
     uploadWithProgress(`/admin/live-tv/channels/${id}/logo`, formData, onProgress),
   createAdminLiveProgram: (channelId, payload) =>
     request(`/admin/live-tv/channels/${channelId}/programs`, { method: 'POST', body: payload }),
+  updateAdminLiveProgram: (programId, payload) =>
+    request(`/admin/live-tv/programs/${programId}`, { method: 'PUT', body: payload }),
   deleteAdminLiveProgram: (programId) =>
     request(`/admin/live-tv/programs/${programId}`, { method: 'DELETE' }),
   // Admin Sports
@@ -397,6 +453,20 @@ export const cineflickApi = {
     request(`/admin/payments?status=${encodeURIComponent(status)}`),
   refundAdminPayment: (id) =>
     request(`/admin/payments/${encodeURIComponent(id)}/refund`, { method: 'PATCH' }),
+  issueAdminRefund: (id, payload = {}, idempotencyKey) =>
+    request(`/admin/payments/${encodeURIComponent(id)}/refund`, {
+      method: 'POST',
+      body: payload,
+      headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+    }),
+  getAdminPaymentRefunds: (id) =>
+    request(`/admin/payments/${encodeURIComponent(id)}/refunds`),
+  verifyAdminRefund: (refundId) =>
+    request(`/admin/payments/refunds/${encodeURIComponent(refundId)}/verify`, { method: 'POST' }),
+  reconcileAdminPayments: () =>
+    request('/admin/payments/reconcile', { method: 'POST' }),
+  getAdminWebhookLogs: () =>
+    request('/admin/payments/webhooks'),
   getAdminSettings: () => request('/admin/settings'),
   updateAdminSettings: (payload) =>
     request('/admin/settings', { method: 'PUT', body: payload }),

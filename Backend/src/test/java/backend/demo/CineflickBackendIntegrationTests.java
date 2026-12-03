@@ -569,7 +569,7 @@ class CineflickBackendIntegrationTests {
             mockMvc.perform(get("/api/admin/content/" + mediaId + "/media")
                             .header("Authorization", "Bearer " + adminToken))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.qualities[*].qualityLabel", contains("360p", "480p", "720p")))
+                    .andExpect(jsonPath("$.qualities[*].qualityLabel", contains("240p", "360p", "480p", "720p")))
                     .andExpect(jsonPath("$.qualities[*].qualityLabel", not(hasItem("1080p"))))
                     .andExpect(jsonPath("$.media.thumbnailUrl", containsString("/poster/thumb.jpg")));
 
@@ -618,6 +618,240 @@ class CineflickBackendIntegrationTests {
         } finally {
             org.springframework.util.FileSystemUtils.deleteRecursively(tempWork);
         }
+    }
+
+    @Test
+    void scheduledPublishAtHidesContentUntilReleaseTimeAndHonorsFreeVsSubscriptionTier() throws Exception {
+        String adminToken = loginAndGetToken("cineflix@gmail.com", "cineflick123");
+        String userToken = registerUserAndGetToken(
+                "Viewer User", "viewer.schedule@cineflick.com", "Viewer@123");
+
+        String futureIso = java.time.Instant.now().plusSeconds(3600).toString();
+        MvcResult createScheduled = mockMvc.perform(multipart("/api/admin/content/upload")
+                        .param("title", "Scheduled Future Release")
+                        .param("type", "Movie")
+                        .param("genre", "Action")
+                        .param("published", "true")
+                        .param("accessTier", "FREE")
+                        .param("publishAt", futureIso)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.media.title").value("Scheduled Future Release"))
+                .andReturn();
+
+        Map<String, Object> createdMap = objectMapper.readValue(
+                createScheduled.getResponse().getContentAsString(),
+                new TypeReference<Map<String, Object>>() {});
+        @SuppressWarnings("unchecked")
+        Map<String, Object> mediaObj = (Map<String, Object>) createdMap.get("media");
+        String scheduledId = (String) mediaObj.get("id");
+
+        // Admin sees scheduled content in admin workspace
+        mockMvc.perform(get("/api/admin/content")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].id", hasItem(scheduledId)));
+
+        // Non-admin users cannot see or access it before publishAt
+        mockMvc.perform(get("/api/catalog")
+                        .header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].id", not(hasItem(scheduledId))));
+        mockMvc.perform(get("/api/catalog/" + scheduledId)
+                        .header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/playback/" + scheduledId + "/stream")
+                        .header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isNotFound());
+
+        // Move publishAt to the past and keep FREE (Unsubscription) -> visible and freely accessible to every user
+        String pastIso = java.time.Instant.now().minusSeconds(60).toString();
+        mockMvc.perform(put("/api/admin/content/" + scheduledId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"published":true,"publishAt":"%s","accessTier":"FREE"}
+                                """.formatted(pastIso)))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/catalog/" + scheduledId)
+                        .header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessTier").value("FREE"));
+        mockMvc.perform(get("/api/playback/" + scheduledId + "/stream")
+                        .header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessGranted").value(true))
+                .andExpect(jsonPath("$.requiresPayment").value(false));
+
+        // Switch to PREMIUM (Subscription) -> unsubscribed user requires subscription to watch
+        mockMvc.perform(put("/api/admin/content/" + scheduledId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"accessTier":"PREMIUM"}
+                                """))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/payments/entitlements/" + scheduledId)
+                        .header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.entitled").value(false));
+        mockMvc.perform(get("/api/playback/" + scheduledId + "/stream")
+                        .header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessGranted").value(false))
+                .andExpect(jsonPath("$.requiresPayment").value(true));
+
+        // Set Availability ending (availableUntil) to the past -> hidden from every user while still visible to admin
+        String endedIso = java.time.Instant.now().minusSeconds(10).toString();
+        mockMvc.perform(put("/api/admin/content/" + scheduledId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"availableUntil":"%s"}
+                                """.formatted(endedIso)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.media.availableUntil").isNotEmpty());
+
+        mockMvc.perform(get("/api/admin/content")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].id", hasItem(scheduledId)));
+        mockMvc.perform(get("/api/catalog")
+                        .header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].id", not(hasItem(scheduledId))));
+        mockMvc.perform(get("/api/catalog/" + scheduledId)
+                        .header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/playback/" + scheduledId + "/stream")
+                        .header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isNotFound());
+
+        mockMvc.perform(delete("/api/admin/content/" + scheduledId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isNoContent());
+    }
+
+    @Test
+    void playerEnhancementsExposeSkipTimestampsNextEpisodeMetaRangeHeadersAndDeduplicateContinueWatching() throws Exception {
+        String adminToken = loginAndGetToken("cineflix@gmail.com", "cineflick123");
+        String userToken = registerUserAndGetToken(
+                "Player Tester", "player.tester@cineflick.com", "Player@123");
+
+        // Create Free series with 2 episodes and skip timestamps on Ep 1
+        MvcResult createSeries = mockMvc.perform(multipart("/api/admin/content/upload")
+                        .param("title", "Skip & Next Series")
+                        .param("type", "Series")
+                        .param("genre", "Thriller")
+                        .param("published", "true")
+                        .param("accessTier", "FREE")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isCreated())
+                .andReturn();
+        Map<String, Object> createdMap = objectMapper.readValue(
+                createSeries.getResponse().getContentAsString(),
+                new TypeReference<Map<String, Object>>() {});
+        @SuppressWarnings("unchecked")
+        String seriesId = (String) ((Map<String, Object>) createdMap.get("media")).get("id");
+
+        MvcResult seasonsRes = mockMvc.perform(get("/api/admin/series/" + seriesId + "/seasons")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        List<Map<String, Object>> seasons = objectMapper.readValue(
+                seasonsRes.getResponse().getContentAsString(),
+                new TypeReference<List<Map<String, Object>>>() {});
+        Long seasonId = ((Number) seasons.get(0).get("id")).longValue();
+
+        MvcResult ep1Res = mockMvc.perform(multipart("/api/admin/seasons/" + seasonId + "/episodes")
+                        .param("episodeNumber", "1")
+                        .param("title", "Pilot Episode")
+                        .param("published", "true")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isCreated())
+                .andReturn();
+        Long ep1Id = ((Number) objectMapper.readValue(
+                ep1Res.getResponse().getContentAsString(),
+                new TypeReference<Map<String, Object>>() {}).get("id")).longValue();
+
+        byte[] dummyPoster = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ".getBytes(StandardCharsets.UTF_8);
+        MockMultipartFile ep2Thumb = new MockMultipartFile("thumbnailFile", "ep2.jpg", "image/jpeg", dummyPoster);
+        MvcResult ep2Res = mockMvc.perform(multipart("/api/admin/seasons/" + seasonId + "/episodes")
+                        .file(ep2Thumb)
+                        .param("episodeNumber", "2")
+                        .param("title", "Second Episode")
+                        .param("published", "true")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isCreated())
+                .andReturn();
+        Map<String, Object> ep2Map = objectMapper.readValue(
+                ep2Res.getResponse().getContentAsString(),
+                new TypeReference<Map<String, Object>>() {});
+        String ep2ThumbUrl = (String) ep2Map.get("thumbnailUrl");
+
+        // Configure intro/recap/credits timestamps on Episode 1
+        mockMvc.perform(put("/api/admin/episodes/" + ep1Id)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"introStartSeconds":15,"introEndSeconds":60,"recapStartSeconds":0,"recapEndSeconds":15,"creditsStartSeconds":2400}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.introStartSeconds").value(15))
+                .andExpect(jsonPath("$.introEndSeconds").value(60));
+
+        // Verify episode stream includes skip timestamps + next episode metadata & persists track selection
+        mockMvc.perform(put("/api/episodes/" + ep1Id + "/tracks")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"profileId":"Person","quality":"Auto","audio":"English","subs":"Off"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.introStartSeconds").value(15))
+                .andExpect(jsonPath("$.introEndSeconds").value(60))
+                .andExpect(jsonPath("$.recapStartSeconds").value(0))
+                .andExpect(jsonPath("$.recapEndSeconds").value(15))
+                .andExpect(jsonPath("$.creditsStartSeconds").value(2400))
+                .andExpect(jsonPath("$.nextEpisodeTitle").value("Second Episode"))
+                .andExpect(jsonPath("$.nextEpisodeThumbnailUrl").value(ep2ThumbUrl))
+                .andExpect(jsonPath("$.nextEpisodeDuration").value("45 min"));
+
+        // Verify Range requests on media asset endpoint return 206 Partial Content with Accept-Ranges
+        mockMvc.perform(get(ep2ThumbUrl)
+                        .header("Range", "bytes=0-9"))
+                .andExpect(status().isPartialContent())
+                .andExpect(header().string("Accept-Ranges", "bytes"));
+
+        // Verify Continue Watching saves & updates a single record (no duplicates across repeated updates)
+        mockMvc.perform(put("/api/playback/" + seriesId + "/progress")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"profileId":"Person","elapsedSeconds":120,"progress":15}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.elapsedSeconds").value(120));
+        mockMvc.perform(put("/api/playback/" + seriesId + "/progress")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"profileId":"Person","elapsedSeconds":340,"progress":42}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.elapsedSeconds").value(340));
+
+        mockMvc.perform(get("/api/history").param("profileId", "Person")
+                        .header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.media.id=='" + seriesId + "')].elapsedSeconds", hasSize(1)))
+                .andExpect(jsonPath("$[?(@.media.id=='" + seriesId + "')].elapsedSeconds", hasItem(340)));
+
+        mockMvc.perform(delete("/api/admin/content/" + seriesId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isNoContent());
     }
 
     private String loginAndGetToken(String email, String password) throws Exception {

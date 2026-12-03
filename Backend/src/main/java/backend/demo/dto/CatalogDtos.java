@@ -3,6 +3,7 @@ package backend.demo.dto;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
+import java.time.Instant;
 import java.util.List;
 
 public final class CatalogDtos {
@@ -42,7 +43,13 @@ public final class CatalogDtos {
             String targetAgeGroup,
             String backdropUrl,
             String trailerUrl,
-            String thumbnailUrl) {
+            String thumbnailUrl,
+            String accessTier,
+            Integer purchasePrice,
+            Integer rentalPrice,
+            Integer rentalHours,
+            Instant publishAt,
+            Instant availableUntil) {
     }
 
     public record HomeResponse(
@@ -129,7 +136,12 @@ public final class CatalogDtos {
             Integer elapsedSeconds,
             List<PlayerQualityOption> qualities,
             List<PlayerAudioOption> audioTracks,
-            List<PlayerSubtitleOption> subtitleTracks) {
+            List<PlayerSubtitleOption> subtitleTracks,
+            Integer introStartSeconds,
+            Integer introEndSeconds,
+            Integer recapStartSeconds,
+            Integer recapEndSeconds,
+            Integer creditsStartSeconds) {
     }
 
     public record SeasonResponse(
@@ -177,7 +189,21 @@ public final class CatalogDtos {
             List<PlayerAudioOption> audioTracks,
             String selectedSubtitles,
             List<String> availableSubtitles,
-            List<PlayerSubtitleOption> subtitleTracks) {
+            List<PlayerSubtitleOption> subtitleTracks,
+            boolean accessGranted,
+            boolean requiresPayment,
+            String accessTier,
+            Integer purchasePrice,
+            Integer rentalPrice,
+            Integer rentalHours,
+            Integer durationSeconds,
+            String nextEpisodeThumbnailUrl,
+            String nextEpisodeDuration,
+            Integer introStartSeconds,
+            Integer introEndSeconds,
+            Integer recapStartSeconds,
+            Integer recapEndSeconds,
+            Integer creditsStartSeconds) {
     }
 
     public record SportsTournamentResponse(
@@ -362,7 +388,19 @@ public final class CatalogDtos {
             String selectedSubtitles,
             SubtitleTrackInfo subtitleInfo,
             List<String> availableSubtitles,
-            List<PlayerSubtitleOption> subtitleTracks) {
+            List<PlayerSubtitleOption> subtitleTracks,
+            boolean accessGranted,
+            boolean requiresPayment,
+            String accessTier,
+            Integer purchasePrice,
+            Integer rentalPrice,
+            Integer rentalHours,
+            Integer durationSeconds,
+            Integer introStartSeconds,
+            Integer introEndSeconds,
+            Integer recapStartSeconds,
+            Integer recapEndSeconds,
+            Integer creditsStartSeconds) {
     }
 
     public record RateMediaRequest(

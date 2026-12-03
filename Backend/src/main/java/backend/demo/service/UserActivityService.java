@@ -39,6 +39,7 @@ public class UserActivityService {
     private final SubtitleTrackRepository subtitleRepo;
     private final MediaStorageService storageService;
     private final ParentalPolicyService parentalPolicy;
+    private final PaymentService paymentService;
 
     public UserActivityService(
             MediaItemRepository mediaRepo,
@@ -58,7 +59,8 @@ public class UserActivityService {
             AudioTrackRepository audioRepo,
             SubtitleTrackRepository subtitleRepo,
             MediaStorageService storageService,
-            ParentalPolicyService parentalPolicy) {
+            ParentalPolicyService parentalPolicy,
+            PaymentService paymentService) {
         this.mediaRepo = mediaRepo;
         this.episodeRepo = episodeRepo;
         this.seasonRepo = seasonRepo;
@@ -77,6 +79,7 @@ public class UserActivityService {
         this.subtitleRepo = subtitleRepo;
         this.storageService = storageService;
         this.parentalPolicy = parentalPolicy;
+        this.paymentService = paymentService;
     }
 
     public FavoritesResponse getFavorites(Long userId) {
@@ -86,7 +89,7 @@ public class UserActivityService {
         List<MediaResponse> items = ids.stream()
                 .map(mediaRepo::findById)
                 .flatMap(Optional::stream)
-                .filter(MediaItem::isPublished)
+                .filter(MediaItem::isAvailableToUsers)
                 .map(DtoMapper::toMediaResponse)
                 .toList();
         return new FavoritesResponse(ids, items);
@@ -158,7 +161,7 @@ public class UserActivityService {
         record.setLastWatchedAt(java.time.Instant.now());
         record = watchRepo.save(record);
 
-        boolean hasSubscription = hasActiveSubscription(userId);
+        boolean hasSubscription = hasEntitledAccess(userId, media);
         boolean previewExpired = !hasSubscription && record.getElapsedSeconds() >= PREVIEW_LIMIT_SECONDS;
 
         return new PlaybackStateResponse(
@@ -202,7 +205,7 @@ public class UserActivityService {
         record.setLastWatchedAt(java.time.Instant.now());
         record = watchRepo.save(record);
 
-        boolean hasSubscription = hasActiveSubscription(userId);
+        boolean hasSubscription = hasEntitledAccess(userId, media);
         boolean previewExpired = !hasSubscription && record.getElapsedSeconds() >= PREVIEW_LIMIT_SECONDS;
 
         return new PlaybackStateResponse(
@@ -292,11 +295,14 @@ public class UserActivityService {
     private PlaybackStreamResponse buildPlaybackStreamResponse(
             Long userId, MediaItem media, String profileId, ProfileWatchRecord record,
             String selectedQuality, String selectedAudio, String selectedSubs) {
-        boolean hasSubscription = userId != null && hasActiveSubscription(userId);
+        boolean isAdmin = isAdminUser(userId);
+        boolean accessGranted = isLiveOrSportsPseudoMedia(media) || paymentService.hasMediaAccess(userId, media, isAdmin);
+        boolean hasSubscription = (userId != null && hasActiveSubscription(userId)) || (accessGranted && !"FREE".equalsIgnoreCase(media.getAccessTier()));
+        boolean requiresPayment = !accessGranted;
         int watchCount = record != null ? record.getWatchCount() : 0;
         int progress = record != null ? record.getProgress() : (media.getProgress() != null ? media.getProgress() : 0);
         int elapsed = record != null ? record.getElapsedSeconds() : 0;
-        boolean previewExpired = !hasSubscription && elapsed >= PREVIEW_LIMIT_SECONDS;
+        boolean previewExpired = !hasSubscription && !accessGranted && elapsed >= PREVIEW_LIMIT_SECONDS;
 
         List<VideoQuality> readyQualities = qualityRepo.findByMediaIdOrderByHeightAsc(media.getId()).stream()
                 .filter(q -> "READY".equals(q.getStatus()))
@@ -306,7 +312,8 @@ public class UserActivityService {
                 .toList();
         List<SubtitleTrack> readySubTracks = subtitleRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(media.getId());
 
-        boolean hlsAvailable = media.getMasterPlaylistPath() != null
+        boolean hlsAvailable = accessGranted
+                && media.getMasterPlaylistPath() != null
                 && !media.getMasterPlaylistPath().isBlank()
                 && "READY".equalsIgnoreCase(media.getProcessingStatus())
                 && !readyQualities.isEmpty();
@@ -406,7 +413,19 @@ public class UserActivityService {
                 selectedSubs,
                 subtitleInfo,
                 availableSubs,
-                subOptionsDto
+                subOptionsDto,
+                accessGranted,
+                requiresPayment,
+                media.getAccessTier() != null ? media.getAccessTier() : "FREE",
+                media.getPurchasePrice(),
+                media.getRentalPrice(),
+                media.getRentalHours(),
+                media.getDurationSeconds(),
+                media.getIntroStartSeconds(),
+                media.getIntroEndSeconds(),
+                media.getRecapStartSeconds(),
+                media.getRecapEndSeconds(),
+                media.getCreditsStartSeconds()
         );
     }
 
@@ -525,69 +544,29 @@ public class UserActivityService {
     }
 
     public ActiveSubscriptionResponse getCurrentSubscription(Long userId) {
-        UserSubscription sub = subscriptionRepo.findByUserId(userId).orElse(null);
-        if (sub == null) return null;
-        SubscriptionPlan plan = planRepo.findById(sub.getPlanId()).orElse(null);
-        return DtoMapper.toActiveSubscriptionResponse(sub, plan);
-    }
-
-    @Transactional
-    public ActiveSubscriptionResponse activateSubscription(Long userId, ActivateSubscriptionRequest request) {
-        UserAccount user = userRepo.findById(userId)
-                .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "User not found"));
-
-        SubscriptionPlan plan = planRepo.findById(request.planId().trim().toLowerCase())
-                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Subscription plan not found"));
-
-        String paymentMethod = (request.paymentMethod() != null && !request.paymentMethod().isBlank())
-                ? request.paymentMethod().trim()
-                : "UPI";
-
-        long expiresAt = System.currentTimeMillis() + THIRTY_DAYS_MS;
-
-        UserSubscription sub = subscriptionRepo.findByUserId(userId).orElseGet(UserSubscription::new);
-        sub.setUserId(userId);
-        sub.setPlanId(plan.getId());
-        sub.setPlanName(plan.getName());
-        sub.setPrice(plan.getPrice());
-        sub.setPeriod(plan.getPeriod());
-        sub.setQuality(plan.getQuality());
-        sub.setDevices(plan.getDevices());
-        sub.setPaymentMethod(paymentMethod);
-        sub.setExpiresAt(expiresAt);
-        sub.setActive(true);
-        sub = subscriptionRepo.save(sub);
-
-        user.setPlan(plan.getName());
-        userRepo.save(user);
-
-        PaymentTransaction tx = new PaymentTransaction();
-        tx.setId("CF-" + (1043 + paymentRepo.count()));
-        tx.setUserId(userId);
-        tx.setCustomer(user.getName());
-        tx.setPlan(plan.getName());
-        tx.setAmount(plan.getPrice());
-        tx.setAmountValue(plan.getPriceAmount());
-        tx.setPaymentMethod(paymentMethod);
-        tx.setDate(LocalDate.now().format(TX_DATE_FMT));
-        tx.setStatus("Paid");
-        paymentRepo.save(tx);
-
-        ActivityLog log = new ActivityLog();
-        log.setIcon("star");
-        log.setLabel("Payment Received");
-        log.setSub(plan.getPrice() + " — " + plan.getName() + " Plan");
-        log.setTimeLabel("Just now");
-        log.setColor("text-amber-400");
-        activityRepo.save(log);
-
-        return DtoMapper.toActiveSubscriptionResponse(sub, plan);
+        return paymentService.getCurrentSubscription(userId);
     }
 
     private boolean hasActiveSubscription(Long userId) {
-        return subscriptionRepo.findByUserId(userId)
-                .map(sub -> sub.isActive() && sub.getExpiresAt() > System.currentTimeMillis())
+        return paymentService.hasActiveSubscription(userId);
+    }
+
+    private boolean hasEntitledAccess(Long userId, MediaItem media) {
+        return isLiveOrSportsPseudoMedia(media)
+                || paymentService.hasMediaAccess(userId, media, isAdminUser(userId))
+                || hasActiveSubscription(userId);
+    }
+
+    private boolean isAdminUser(Long userId) {
+        if (userId == null) return false;
+        return userRepo.findById(userId)
+                .map(u -> "ADMIN".equalsIgnoreCase(u.getRole()))
                 .orElse(false);
+    }
+
+    private boolean isLiveOrSportsPseudoMedia(MediaItem media) {
+        if (media == null || media.getId() == null) return false;
+        return media.getId().startsWith("live-") || sportsRepo.existsById(media.getId());
     }
 
     public String getWebVttSubtitles(String mediaId, String language) {
@@ -607,7 +586,7 @@ public class UserActivityService {
                 .filter(Episode::isPublished)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Episode not found"));
         MediaItem series = mediaRepo.findById(ep.getSeriesId())
-                .filter(MediaItem::isPublished)
+                .filter(MediaItem::isAvailableToUsers)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Series not found"));
         String profileId = resolveProfileId(request != null ? request.profileId() : null);
         parentalPolicy.enforceAllowedForPlayback(series, userId, profileId);
@@ -636,7 +615,7 @@ public class UserActivityService {
         record.setLastWatchedAt(java.time.Instant.now());
         record = watchRepo.save(record);
 
-        boolean hasSubscription = hasActiveSubscription(userId);
+        boolean hasSubscription = hasEntitledAccess(userId, series);
         return new PlaybackStateResponse(
                 assetKey,
                 profileId,
@@ -650,6 +629,45 @@ public class UserActivityService {
                 PREVIEW_LIMIT_SECONDS,
                 false
         );
+    }
+
+    @Transactional
+    public void updateEpisodeTracks(Long userId, Long episodeId, UpdatePlaybackTracksRequest request) {
+        if (userId == null || request == null) {
+            return;
+        }
+        Episode ep = episodeRepo.findById(episodeId)
+                .filter(Episode::isPublished)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Episode not found"));
+        MediaItem series = mediaRepo.findById(ep.getSeriesId())
+                .filter(MediaItem::isAvailableToUsers)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Series not found"));
+        String profileId = resolveProfileId(request.profileId());
+        parentalPolicy.enforceAllowedForPlayback(series, userId, profileId);
+
+        String assetKey = ep.mediaAssetKey();
+        ProfileWatchRecord record = watchRepo
+                .findByUserIdAndProfileIdAndMediaId(userId, profileId, assetKey)
+                .orElseGet(() -> {
+                    ProfileWatchRecord r = new ProfileWatchRecord();
+                    r.setUserId(userId);
+                    r.setProfileId(profileId);
+                    r.setMediaId(assetKey);
+                    r.setAudioLanguage(ep.getOriginalLanguage() != null ? ep.getOriginalLanguage() : "English");
+                    return r;
+                });
+
+        if (request.quality() != null && !request.quality().isBlank()) {
+            record.setQuality(request.quality().trim());
+        }
+        if (request.audio() != null && !request.audio().isBlank()) {
+            record.setAudioLanguage(request.audio().trim());
+        }
+        if (request.subs() != null && !request.subs().isBlank()) {
+            record.setSubtitles(request.subs().trim());
+        }
+        record.setLastWatchedAt(java.time.Instant.now());
+        watchRepo.save(record);
     }
 
     public String getEpisodeWebVttSubtitles(Long episodeId, String language) {
@@ -666,10 +684,14 @@ public class UserActivityService {
     }
 
     public Resource loadHlsAsset(String assetKey, String assetPath) {
-        return loadHlsAsset(assetKey, assetPath, false);
+        return loadHlsAsset(assetKey, assetPath, null, false);
     }
 
     public Resource loadHlsAsset(String assetKey, String assetPath, boolean isAdmin) {
+        return loadHlsAsset(assetKey, assetPath, null, isAdmin);
+    }
+
+    public Resource loadHlsAsset(String assetKey, String assetPath, Long userId, boolean isAdmin) {
         if (assetKey != null && assetKey.startsWith("ep-")) {
             Long epId;
             try {
@@ -683,8 +705,11 @@ public class UserActivityService {
                     .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Season not found"));
             MediaItem series = mediaRepo.findById(ep.getSeriesId())
                     .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Series not found"));
-            if (!isAdmin && (!ep.isPublished() || !season.isPublished() || !series.isPublished())) {
+            if (!isAdmin && (!ep.isPublished() || !season.isPublished() || !series.isAvailableToUsers())) {
                 throw new ApiException(HttpStatus.NOT_FOUND, "Episode is not published");
+            }
+            if (!paymentService.hasMediaAccess(userId, series, isAdmin)) {
+                throw new ApiException(HttpStatus.FORBIDDEN, "Active subscription or purchase required to stream this premium series");
             }
         } else if (assetKey != null && assetKey.startsWith("sport-")) {
             String eventId = assetKey.substring("sport-".length());
@@ -695,8 +720,11 @@ public class UserActivityService {
             }
         } else {
             MediaItem media = ensureMediaExists(assetKey);
-            if (!isAdmin && !media.isPublished()) {
+            if (!isAdmin && !media.isAvailableToUsers()) {
                 throw new ApiException(HttpStatus.NOT_FOUND, "Media title is not published");
+            }
+            if (!isLiveOrSportsPseudoMedia(media) && !paymentService.hasMediaAccess(userId, media, isAdmin)) {
+                throw new ApiException(HttpStatus.FORBIDDEN, "Active subscription or purchase required to stream this premium title");
             }
         }
         String cleaned = assetPath != null ? assetPath.replace('\\', '/').replaceAll("^/+", "") : "";
@@ -704,6 +732,40 @@ public class UserActivityService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid HLS asset path");
         }
         return storageService.loadAsResource(assetKey + "/hls/" + cleaned);
+    }
+
+    public Resource loadGuestPreviewAsset(String assetKey, Long userId) {
+        if (assetKey != null && assetKey.startsWith("ep-")) {
+            long episodeId;
+            try {
+                episodeId = Long.parseLong(assetKey.substring(3));
+            } catch (NumberFormatException ex) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid episode identifier");
+            }
+            Episode episode = episodeRepo.findById(episodeId)
+                    .filter(Episode::isPublished)
+                    .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Episode not found"));
+            Season season = seasonRepo.findById(episode.getSeasonId())
+                    .filter(Season::isPublished)
+                    .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Season not found"));
+            MediaItem series = mediaRepo.findById(episode.getSeriesId())
+                    .filter(MediaItem::isAvailableToUsers)
+                    .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Series not found"));
+            if (!paymentService.hasMediaAccess(userId, series, isAdminUser(userId))) {
+                throw new ApiException(userId == null ? HttpStatus.UNAUTHORIZED : HttpStatus.FORBIDDEN,
+                        "Subscription or purchase required to preview this series");
+            }
+        } else {
+            MediaItem media = ensureMediaExists(assetKey);
+            if (!media.isAvailableToUsers()) {
+                throw new ApiException(HttpStatus.NOT_FOUND, "Media title is not published");
+            }
+            if (!paymentService.hasMediaAccess(userId, media, isAdminUser(userId))) {
+                throw new ApiException(userId == null ? HttpStatus.UNAUTHORIZED : HttpStatus.FORBIDDEN,
+                        "Subscription or purchase required to preview this title");
+            }
+        }
+        return storageService.loadAsResource(assetKey + "/preview/guest_preview.mp4");
     }
 
     public Resource loadPosterAsset(String mediaId, String filename) {
@@ -714,7 +776,8 @@ public class UserActivityService {
         if (assetKey == null || assetKey.isBlank() || assetKey.contains("..") || assetKey.contains("/") || assetKey.contains("\\")) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid asset identifier");
         }
-        if (kind == null || (!"poster".equals(kind) && !"backdrop".equals(kind) && !"trailer".equals(kind))) {
+        if (kind == null || (!"poster".equals(kind) && !"backdrop".equals(kind) && !"trailer".equals(kind)
+                && !"preview".equals(kind) && !"thumbnail".equals(kind))) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid media asset type");
         }
         if (filename == null || filename.isBlank() || filename.contains("/") || filename.contains("\\") || filename.contains("..")) {
@@ -729,7 +792,7 @@ public class UserActivityService {
         if (id != null && (id.startsWith("live-") || sportsRepo.existsById(id))) {
             return;
         }
-        if (!media.isPublished()) {
+        if (!media.isAvailableToUsers()) {
             throw new ApiException(HttpStatus.NOT_FOUND, "Media title is not published");
         }
         parentalPolicy.enforceAllowedForPlayback(media, userId, profileId);

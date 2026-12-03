@@ -19,15 +19,15 @@ function GenrePills({ active, onChange }) {
   }, [])
 
   return (
-    <div className="mb-6 flex flex-wrap gap-2">
+    <div className="hotstar-scroll-hide flex items-center gap-2 overflow-x-auto pb-1">
       {genres.map((genre) => (
         <button
           key={genre}
           onClick={() => onChange(genre)}
-          className={`rounded-full border px-4 py-1.5 text-xs font-semibold transition ${
+          className={`shrink-0 rounded-full border px-4 py-1.5 text-xs font-semibold transition ${
             active === genre
-              ? 'border-blue-500 bg-blue-500 text-white'
-              : 'border-white/10 bg-white/[0.04] text-slate-400 hover:border-white/25 hover:text-white'
+              ? 'border-[#f87171]/60 bg-gradient-to-r from-[#ef4444] to-[#dc2626] text-white shadow-md shadow-[#ef4444]/25'
+              : 'border-white/[0.1] bg-white/[0.06] text-slate-300 hover:border-white/25 hover:bg-white/[0.12] hover:text-white'
           }`}
           type="button"
         >

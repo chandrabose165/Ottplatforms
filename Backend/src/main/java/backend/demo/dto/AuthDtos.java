@@ -45,7 +45,8 @@ public final class AuthDtos {
         String plan,
         String membership,
         String status,
-        String role
+        String role,
+        String phone
     ) {}
 
     public record ProfileResponse(

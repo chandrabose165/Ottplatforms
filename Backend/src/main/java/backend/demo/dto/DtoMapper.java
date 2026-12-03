@@ -18,9 +18,11 @@ public final class DtoMapper {
     private DtoMapper() {}
 
     public static UserResponse toUserResponse(UserAccount user, UserSubscription activeSub) {
-        String membership = (activeSub != null && activeSub.isActive() && activeSub.getExpiresAt() > System.currentTimeMillis())
+        String membership = (activeSub != null && activeSub.isCurrentlyEntitled(java.time.Instant.now()))
                 ? activeSub.getPlanName()
-                : (user.getPlan() != null && !"FREE".equalsIgnoreCase(user.getPlan()) ? user.getPlan() : "FREE");
+                : (user.getPlan() != null && !"FREE".equalsIgnoreCase(user.getPlan()) && activeSub == null
+                        ? user.getPlan()
+                        : "FREE");
         return new UserResponse(
                 user.getId(),
                 user.getName(),
@@ -28,7 +30,8 @@ public final class DtoMapper {
                 user.getPlan(),
                 membership,
                 user.getStatus(),
-                user.getRole()
+                user.getRole(),
+                user.getPhone()
         );
     }
 
@@ -89,7 +92,13 @@ public final class DtoMapper {
                 m.getTargetAgeGroup(),
                 m.getBackdropUrl(),
                 m.getTrailerUrl(),
-                m.getThumbnailUrl()
+                m.getThumbnailUrl(),
+                m.getAccessTier() != null ? m.getAccessTier() : "FREE",
+                m.getPurchasePrice(),
+                m.getRentalPrice(),
+                m.getRentalHours(),
+                m.getPublishAt(),
+                m.getAvailableUntil()
         );
     }
 
@@ -99,9 +108,15 @@ public final class DtoMapper {
                 plan.getName(),
                 plan.getPrice(),
                 plan.getPriceAmount(),
+                plan.getQuarterlyPriceAmount(),
+                plan.getYearlyPriceAmount(),
                 plan.getPeriod(),
                 plan.getQuality(),
+                plan.getMaxVideoQuality(),
                 plan.getDevices(),
+                plan.getMaxScreens(),
+                plan.isAdsFree(),
+                plan.isDownloadsAllowed(),
                 List.copyOf(plan.getFeatures()),
                 plan.getColor(),
                 plan.isHighlight(),
@@ -111,7 +126,15 @@ public final class DtoMapper {
 
     public static ActiveSubscriptionResponse toActiveSubscriptionResponse(
             UserSubscription sub, SubscriptionPlan plan) {
-        if (sub == null || !sub.isActive() || sub.getExpiresAt() <= System.currentTimeMillis()) {
+        if (sub == null || !sub.isCurrentlyEntitled(java.time.Instant.now())) {
+            return null;
+        }
+        return toSubscriptionSnapshotResponse(sub, plan, true);
+    }
+
+    public static ActiveSubscriptionResponse toSubscriptionSnapshotResponse(
+            UserSubscription sub, SubscriptionPlan plan, boolean entitled) {
+        if (sub == null) {
             return null;
         }
         return new ActiveSubscriptionResponse(
@@ -127,7 +150,16 @@ public final class DtoMapper {
                 plan != null ? plan.getBadge() : null,
                 sub.getPaymentMethod(),
                 sub.getExpiresAt(),
-                true
+                entitled,
+                sub.getStatus(),
+                sub.getBillingCycle(),
+                sub.isAutoRenew(),
+                sub.isCancelAtPeriodEnd(),
+                sub.getNextBillingAt(),
+                sub.getGracePeriodEndsAt(),
+                sub.getCancelledAt(),
+                sub.getRazorpaySubscriptionId(),
+                sub.getRazorpayMode()
         );
     }
 
@@ -240,7 +272,12 @@ public final class DtoMapper {
                 p.getAmount(),
                 p.getDate(),
                 p.getStatus(),
-                p.getPaymentMethod()
+                p.getPaymentMethod(),
+                p.getAmountPaise(),
+                p.getRefundedAmountPaise(),
+                p.getRazorpayPaymentId(),
+                p.getRefundId(),
+                p.getRazorpayMode()
         );
     }
 

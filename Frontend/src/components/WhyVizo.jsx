@@ -1,4 +1,5 @@
 import Icon from './Icon.jsx'
+import BrandLogo from './BrandLogo.jsx'
 
 const whyVizo = [
   { icon: 'zap', title: 'AI-Powered Recommendations', desc: 'Discover content you\'ll love' },
@@ -41,12 +42,7 @@ function WhyVizo() {
       <div className="mt-6 rounded-xl border border-blue-500/30 bg-blue-500/10 p-4 text-center">
         <p className="text-xs font-semibold text-white">Stream More.</p>
         <p className="text-xs font-black text-blue-400">Feel More.</p>
-        <div className="mt-2 flex items-center justify-center gap-1.5">
-          <div className="flex h-5 w-5 items-center justify-center rounded bg-blue-500">
-            <Icon name="play" className="h-2.5 w-2.5 text-white" />
-          </div>
-          <span className="text-sm font-black text-white">Cineflick</span>
-        </div>
+        <BrandLogo className="mx-auto mt-2 h-7 w-[115px] object-contain" />
       </div>
     </div>
   )

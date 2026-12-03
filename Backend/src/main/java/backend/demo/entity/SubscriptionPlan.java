@@ -48,6 +48,27 @@ public class SubscriptionPlan {
     @Column(nullable = false)
     private int sortOrder = 0;
 
+    @Column
+    private Integer quarterlyPriceAmount;
+
+    @Column
+    private Integer yearlyPriceAmount;
+
+    @Column(length = 20)
+    private String maxVideoQuality = "1080p";
+
+    @Column(nullable = false, columnDefinition = "integer default 1")
+    private int maxScreens = 1;
+
+    @Column(nullable = false, columnDefinition = "boolean default false")
+    private boolean adsFree = false;
+
+    @Column(nullable = false, columnDefinition = "boolean default false")
+    private boolean downloadsAllowed = false;
+
+    @Column(nullable = false, columnDefinition = "boolean default true")
+    private boolean active = true;
+
     public String getId() {
         return id;
     }
@@ -142,5 +163,61 @@ public class SubscriptionPlan {
 
     public void setSortOrder(int sortOrder) {
         this.sortOrder = sortOrder;
+    }
+
+    public Integer getQuarterlyPriceAmount() {
+        return quarterlyPriceAmount;
+    }
+
+    public void setQuarterlyPriceAmount(Integer quarterlyPriceAmount) {
+        this.quarterlyPriceAmount = quarterlyPriceAmount;
+    }
+
+    public Integer getYearlyPriceAmount() {
+        return yearlyPriceAmount;
+    }
+
+    public void setYearlyPriceAmount(Integer yearlyPriceAmount) {
+        this.yearlyPriceAmount = yearlyPriceAmount;
+    }
+
+    public String getMaxVideoQuality() {
+        return maxVideoQuality;
+    }
+
+    public void setMaxVideoQuality(String maxVideoQuality) {
+        this.maxVideoQuality = maxVideoQuality;
+    }
+
+    public int getMaxScreens() {
+        return maxScreens;
+    }
+
+    public void setMaxScreens(int maxScreens) {
+        this.maxScreens = maxScreens;
+    }
+
+    public boolean isAdsFree() {
+        return adsFree;
+    }
+
+    public void setAdsFree(boolean adsFree) {
+        this.adsFree = adsFree;
+    }
+
+    public boolean isDownloadsAllowed() {
+        return downloadsAllowed;
+    }
+
+    public void setDownloadsAllowed(boolean downloadsAllowed) {
+        this.downloadsAllowed = downloadsAllowed;
+    }
+
+    public boolean isActive() {
+        return active;
+    }
+
+    public void setActive(boolean active) {
+        this.active = active;
     }
 }

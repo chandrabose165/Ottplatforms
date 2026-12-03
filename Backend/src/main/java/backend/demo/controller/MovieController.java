@@ -89,15 +89,30 @@ public class MovieController {
             @RequestParam(value = "ageRating", required = false) String ageRating,
             @RequestParam(value = "kidsFriendly", required = false) Boolean kidsFriendly,
             @RequestParam(value = "contentCategory", required = false) String contentCategory,
-            @RequestParam(value = "targetAgeGroup", required = false) String targetAgeGroup) {
+            @RequestParam(value = "targetAgeGroup", required = false) String targetAgeGroup,
+            @RequestParam(value = "accessTier", required = false) String accessTier,
+            @RequestParam(value = "backdropUrl", required = false) String backdropUrl,
+            @RequestParam(value = "trailerUrl", required = false) String trailerUrl,
+            @RequestParam(value = "thumbnailUrl", required = false) String thumbnailUrl,
+            @RequestParam(value = "thumbnailFile", required = false) MultipartFile thumbnailFile,
+            @RequestParam(value = "tags", required = false) String tagsCsv,
+            @RequestParam(value = "featured", required = false) Boolean featured,
+            @RequestParam(value = "imdb", required = false) String imdb,
+            @RequestParam(value = "publishAt", required = false) String publishAt,
+            @RequestParam(value = "availableUntil", required = false) String availableUntil) {
         List<String> langs = (languagesCsv != null && !languagesCsv.isBlank())
                 ? Arrays.stream(languagesCsv.split(",")).map(String::trim).filter(s -> !s.isEmpty()).toList()
                 : List.of(originalLanguage);
+        List<String> tagList = (tagsCsv != null && !tagsCsv.isBlank())
+                ? Arrays.stream(tagsCsv.split(",")).map(String::trim).filter(s -> !s.isEmpty()).toList()
+                : List.of();
         return ResponseEntity.status(HttpStatus.CREATED).body(adminService.uploadContentWithVideo(
                 title, "Movie", genre, description, year, originalLanguage, langs, rating,
                 durationMinutes, null, null, null, null,
                 imageUrl, posterFile, videoFile, published, country, ageRating,
-                kidsFriendly, contentCategory, targetAgeGroup, backdropFile, trailerFile));
+                kidsFriendly, contentCategory, targetAgeGroup, backdropFile, trailerFile,
+                accessTier, backdropUrl, trailerUrl, publishAt, availableUntil,
+                thumbnailUrl, thumbnailFile, tagList, featured, imdb));
     }
 
     @PutMapping("/{id}")

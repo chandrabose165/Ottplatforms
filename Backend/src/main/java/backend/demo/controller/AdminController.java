@@ -1,11 +1,18 @@
 package backend.demo.controller;
 
+import backend.demo.config.SecurityUtils;
 import backend.demo.dto.AdminDtos.*;
 import backend.demo.dto.AuthDtos.UserResponse;
 import backend.demo.dto.CatalogDtos.*;
 import backend.demo.dto.FeatureDtos.SportsEventResponse;
+import backend.demo.dto.PaymentDtos.IssueRefundRequest;
+import backend.demo.dto.PaymentDtos.ReconciliationSummaryResponse;
+import backend.demo.dto.PaymentDtos.RefundRecordResponse;
+import backend.demo.dto.PaymentDtos.WebhookEventLogResponse;
 import backend.demo.service.AdminService;
 import backend.demo.service.MediaProcessingService;
+import backend.demo.service.PaymentReconciliationService;
+import backend.demo.service.PaymentService;
 import jakarta.validation.Valid;
 import java.util.Arrays;
 import java.util.List;
@@ -21,10 +28,18 @@ public class AdminController {
 
     private final AdminService adminService;
     private final MediaProcessingService processingService;
+    private final PaymentService paymentService;
+    private final PaymentReconciliationService reconciliationService;
 
-    public AdminController(AdminService adminService, MediaProcessingService processingService) {
+    public AdminController(
+            AdminService adminService,
+            MediaProcessingService processingService,
+            PaymentService paymentService,
+            PaymentReconciliationService reconciliationService) {
         this.adminService = adminService;
         this.processingService = processingService;
+        this.paymentService = paymentService;
+        this.reconciliationService = reconciliationService;
     }
 
     @GetMapping("/admin/dashboard")
@@ -67,15 +82,30 @@ public class AdminController {
             @RequestParam(value = "ageRating", required = false) String ageRating,
             @RequestParam(value = "kidsFriendly", required = false) Boolean kidsFriendly,
             @RequestParam(value = "contentCategory", required = false) String contentCategory,
-            @RequestParam(value = "targetAgeGroup", required = false) String targetAgeGroup) {
+            @RequestParam(value = "targetAgeGroup", required = false) String targetAgeGroup,
+            @RequestParam(value = "accessTier", required = false) String accessTier,
+            @RequestParam(value = "backdropUrl", required = false) String backdropUrl,
+            @RequestParam(value = "trailerUrl", required = false) String trailerUrl,
+            @RequestParam(value = "thumbnailUrl", required = false) String thumbnailUrl,
+            @RequestParam(value = "thumbnailFile", required = false) MultipartFile thumbnailFile,
+            @RequestParam(value = "tags", required = false) String tagsCsv,
+            @RequestParam(value = "featured", required = false) Boolean featured,
+            @RequestParam(value = "imdb", required = false) String imdb,
+            @RequestParam(value = "publishAt", required = false) String publishAt,
+            @RequestParam(value = "availableUntil", required = false) String availableUntil) {
         List<String> langs = (languagesCsv != null && !languagesCsv.isBlank())
                 ? Arrays.stream(languagesCsv.split(",")).map(String::trim).filter(s -> !s.isEmpty()).toList()
                 : List.of(originalLanguage);
+        List<String> tagList = (tagsCsv != null && !tagsCsv.isBlank())
+                ? Arrays.stream(tagsCsv.split(",")).map(String::trim).filter(s -> !s.isEmpty()).toList()
+                : List.of();
         return ResponseEntity.status(HttpStatus.CREATED).body(adminService.uploadContentWithVideo(
                 title, type, genre, description, year, originalLanguage, langs, rating,
                 durationMinutes, seasons, episodes, episodeDurationMinutes, seriesStatus,
                 imageUrl, posterFile, videoFile, published, country, ageRating,
-                kidsFriendly, contentCategory, targetAgeGroup, backdropFile, trailerFile));
+                kidsFriendly, contentCategory, targetAgeGroup, backdropFile, trailerFile,
+                accessTier, backdropUrl, trailerUrl, publishAt, availableUntil,
+                thumbnailUrl, thumbnailFile, tagList, featured, imdb));
     }
 
     @GetMapping("/admin/content/{id}/media")
@@ -116,6 +146,13 @@ public class AdminController {
             @PathVariable String id,
             @RequestParam("file") MultipartFile trailerFile) {
         return ResponseEntity.ok(adminService.uploadTrailerForContent(id, trailerFile));
+    }
+
+    @PostMapping(value = "/admin/content/{id}/thumbnail", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<MediaAssetsResponse> uploadContentThumbnail(
+            @PathVariable String id,
+            @RequestParam("file") MultipartFile thumbnailFile) {
+        return ResponseEntity.ok(adminService.uploadThumbnailForContent(id, thumbnailFile));
     }
 
     @PostMapping("/admin/content/{id}/retry")
@@ -485,6 +522,34 @@ public class AdminController {
     @PatchMapping("/admin/payments/{id}/refund")
     public ResponseEntity<AdminPaymentResponse> refundPayment(@PathVariable String id) {
         return ResponseEntity.ok(adminService.refundPayment(id));
+    }
+
+    @PostMapping("/admin/payments/{id}/refund")
+    public ResponseEntity<RefundRecordResponse> issueRefund(
+            @PathVariable String id,
+            @RequestBody(required = false) IssueRefundRequest request,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
+        return ResponseEntity.ok(paymentService.issueRefund(id, request, idempotencyKey));
+    }
+
+    @GetMapping("/admin/payments/{id}/refunds")
+    public ResponseEntity<List<RefundRecordResponse>> getPaymentRefunds(@PathVariable String id) {
+        return ResponseEntity.ok(paymentService.getRefundsForTransaction(SecurityUtils.requireUserId(), true, id));
+    }
+
+    @PostMapping("/admin/payments/refunds/{refundId}/verify")
+    public ResponseEntity<RefundRecordResponse> verifyRefundStatus(@PathVariable String refundId) {
+        return ResponseEntity.ok(paymentService.verifyRefundStatus(refundId));
+    }
+
+    @PostMapping("/admin/payments/reconcile")
+    public ResponseEntity<ReconciliationSummaryResponse> reconcilePayments() {
+        return ResponseEntity.ok(reconciliationService.reconcileAllPending());
+    }
+
+    @GetMapping("/admin/payments/webhooks")
+    public ResponseEntity<List<WebhookEventLogResponse>> getWebhookLogs() {
+        return ResponseEntity.ok(paymentService.getRecentWebhookLogs());
     }
 
     @GetMapping("/admin/settings")

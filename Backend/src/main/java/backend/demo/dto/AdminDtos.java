@@ -22,7 +22,7 @@ public final class AdminDtos {
         String type,
         String genre,
 
-        @Size(max = 500, message = "Description must be at most 500 characters")
+        @Size(max = 1000, message = "Description must be at most 1000 characters")
         String description,
 
         @Min(value = 1900, message = "Year must be >= 1900")
@@ -47,7 +47,23 @@ public final class AdminDtos {
         String targetAgeGroup,
         String backdropUrl,
         String trailerUrl,
-        String thumbnailUrl
+        String thumbnailUrl,
+        String accessTier,
+        Integer purchasePrice,
+        Integer rentalPrice,
+        Integer rentalHours,
+        String publishAt,
+        String availableUntil,
+        Integer introStartSeconds,
+        Integer introEndSeconds,
+        Integer recapStartSeconds,
+        Integer recapEndSeconds,
+        Integer creditsStartSeconds,
+        List<String> tags,
+        Boolean featured,
+        String imdb,
+        String subtitle,
+        String badge
     ) {}
 
     public record UpdateContentRequest(
@@ -55,7 +71,7 @@ public final class AdminDtos {
         String title,
         String type,
         String genre,
-        @Size(max = 500, message = "Description must be at most 500 characters")
+        @Size(max = 1000, message = "Description must be at most 1000 characters")
         String description,
         @Min(value = 1900, message = "Year must be >= 1900")
         @Max(value = 2100, message = "Year must be <= 2100")
@@ -76,7 +92,23 @@ public final class AdminDtos {
         String image,
         String backdropUrl,
         String trailerUrl,
-        String thumbnailUrl
+        String thumbnailUrl,
+        List<String> tags,
+        Boolean featured,
+        String accessTier,
+        Integer purchasePrice,
+        Integer rentalPrice,
+        Integer rentalHours,
+        String publishAt,
+        String availableUntil,
+        Integer introStartSeconds,
+        Integer introEndSeconds,
+        Integer recapStartSeconds,
+        Integer recapEndSeconds,
+        Integer creditsStartSeconds,
+        String imdb,
+        String subtitle,
+        String badge
     ) {}
 
     public record SeasonRequest(
@@ -92,7 +124,12 @@ public final class AdminDtos {
         String title,
         String description,
         String originalLanguage,
-        Boolean published
+        Boolean published,
+        Integer introStartSeconds,
+        Integer introEndSeconds,
+        Integer recapStartSeconds,
+        Integer recapEndSeconds,
+        Integer creditsStartSeconds
     ) {}
 
     public record LiveChannelRequest(
@@ -225,7 +262,12 @@ public final class AdminDtos {
         Instant updatedAt,
         List<PlayerQualityOption> qualities,
         List<PlayerAudioOption> audioTracks,
-        List<PlayerSubtitleOption> subtitleTracks
+        List<PlayerSubtitleOption> subtitleTracks,
+        Integer introStartSeconds,
+        Integer introEndSeconds,
+        Integer recapStartSeconds,
+        Integer recapEndSeconds,
+        Integer creditsStartSeconds
     ) {}
 
     public record DashboardStat(
@@ -263,7 +305,12 @@ public final class AdminDtos {
         String amount,
         String date,
         String status,
-        String paymentMethod
+        String paymentMethod,
+        long amountPaise,
+        long refundedAmountPaise,
+        String razorpayPaymentId,
+        String refundId,
+        String mode
     ) {}
 
     public record PlatformSettingsResponse(

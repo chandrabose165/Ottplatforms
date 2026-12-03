@@ -52,7 +52,7 @@ public class ParentalPolicyService {
     }
 
     public boolean isAllowedForViewer(MediaItem item, Long userId, String profileId) {
-        if (item == null || !item.isPublished()) {
+        if (item == null || !item.isAvailableToUsers()) {
             return false;
         }
         boolean kidsContext = isKidsProfile(userId, profileId);

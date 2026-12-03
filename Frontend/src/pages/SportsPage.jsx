@@ -64,21 +64,64 @@ function SportsPage({ onPlay }) {
     }
   }
 
+  const spotlightEvent = events.find((ev) => ev.status === 'Live') || events[0]
+
   return (
-    <>
+    <div className="mx-auto w-full max-w-[1440px]">
       <PageHeader title="Sports" icon="sports" />
 
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-2">
+      {spotlightEvent && (
+        <section className={`relative mb-7 overflow-hidden rounded-2xl border border-white/10 bg-gradient-to-r ${spotlightEvent.color || 'from-[#1b1f2a] via-[#16181f] to-[#0f1014]'} p-6 shadow-2xl sm:p-8`}>
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="max-w-xl">
+              <div className="mb-2 flex items-center gap-2">
+                <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white ${
+                  spotlightEvent.status === 'Live' ? 'bg-[#ef4444]' : 'bg-black/45'
+                }`}>
+                  {spotlightEvent.status === 'Live' && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />}
+                  {spotlightEvent.status}
+                </span>
+                <span className="text-xs font-semibold text-white/80">
+                  {spotlightEvent.league} · {spotlightEvent.sport}
+                </span>
+              </div>
+              <h2 className="text-2xl font-black tracking-tight text-white sm:text-4xl">
+                {spotlightEvent.title}
+              </h2>
+              <p className="mt-2 text-xs text-white/80 sm:text-sm">
+                {spotlightEvent.teams} · {spotlightEvent.venue} · {spotlightEvent.scheduleTime}
+              </p>
+              {spotlightEvent.scoreSummary && (
+                <p className="mt-2 text-sm font-bold text-amber-300">{spotlightEvent.scoreSummary}</p>
+              )}
+              <button
+                className="mt-5 inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#ef4444] to-[#dc2626] px-6 py-3 text-xs font-bold text-white shadow-lg shadow-red-900/30 transition hover:from-[#f87171] hover:to-[#ef4444]"
+                onClick={() => handleWatchEvent(spotlightEvent)}
+                type="button"
+              >
+                <Icon name="play" className="h-4 w-4" />
+                {spotlightEvent.status === 'Live' && spotlightEvent.hasLiveStream
+                  ? 'Watch Live Now'
+                  : spotlightEvent.highlightAvailable
+                    ? 'Watch Highlights'
+                    : 'Match Details'}
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
+
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        <div className="hotstar-scroll-hide flex items-center gap-2 overflow-x-auto pb-1">
           {DEFAULT_SPORTS.map((sport) => (
             <button
               key={sport}
               onClick={() => setActiveSport(sport)}
               type="button"
-              className={`rounded-full border px-4 py-1.5 text-xs font-semibold transition ${
+              className={`shrink-0 rounded-full border px-4 py-1.5 text-xs font-semibold transition ${
                 activeSport === sport
-                  ? 'border-blue-500 bg-blue-500 text-white'
-                  : 'border-white/10 bg-white/[0.04] text-slate-400 hover:border-white/25 hover:text-white'
+                  ? 'border-[#f87171]/60 bg-gradient-to-r from-[#ef4444] to-[#dc2626] text-white shadow-md shadow-[#ef4444]/25'
+                  : 'border-white/10 bg-white/[0.05] text-slate-300 hover:border-white/25 hover:text-white'
               }`}
             >
               {sport}
@@ -92,10 +135,10 @@ function SportsPage({ onPlay }) {
               key={st}
               onClick={() => setActiveStatus(st)}
               type="button"
-              className={`rounded-lg border px-3 py-1.5 text-[11px] font-semibold transition ${
+              className={`rounded-full border px-3.5 py-1.5 text-[11px] font-semibold transition ${
                 activeStatus === st
-                  ? 'border-red-500 bg-red-500/15 text-white'
-                  : 'border-white/10 text-slate-400 hover:text-white'
+                  ? 'border-[#ef4444] bg-[#ef4444]/20 text-white'
+                  : 'border-white/10 bg-white/[0.04] text-slate-400 hover:text-white'
               }`}
             >
               {st}
@@ -141,10 +184,10 @@ function SportsPage({ onPlay }) {
       )}
 
       {events.length > 0 ? (
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {events.map((event) => (
             <article
-              className={`relative overflow-hidden rounded-2xl bg-gradient-to-br ${event.color || 'from-blue-900/60 to-slate-900'} p-6 transition-transform hover:-translate-y-1`}
+              className={`relative overflow-hidden rounded-2xl border border-white/[0.08] bg-gradient-to-br ${event.color || 'from-[#1b1f2a] to-[#16181f]'} p-5 transition-all hover:-translate-y-1 hover:border-white/25 hover:shadow-2xl`}
               key={event.id}
             >
               <div className="flex items-start justify-between gap-3">
@@ -156,16 +199,17 @@ function SportsPage({ onPlay }) {
                     <p className="mt-1.5 text-xs font-bold text-amber-300">{event.scoreSummary}</p>
                   )}
                 </div>
-                <span className={`rounded-full px-2.5 py-1 text-[9px] font-bold uppercase tracking-wide text-white ${
+                <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[9px] font-bold uppercase tracking-wide text-white ${
                   event.status === 'Live' ? 'bg-red-500' : 'bg-black/40'
                 }`}>
+                  {event.status === 'Live' && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />}
                   {event.status}
                 </span>
               </div>
               <div className="mt-6 flex items-center justify-between gap-3">
                 <span className="text-xs text-white/70">{event.scheduleTime} · {event.viewers}</span>
                 <button
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/25"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-3.5 py-1.5 text-xs font-bold text-white transition hover:bg-[#ef4444]"
                   onClick={() => handleWatchEvent(event)}
                   type="button"
                 >
@@ -185,7 +229,7 @@ function SportsPage({ onPlay }) {
           No sports events available yet.
         </div>
       )}
-    </>
+    </div>
   )
 }
 

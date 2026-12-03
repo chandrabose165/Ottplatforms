@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { cineflickApi } from '../api/cineflickApi.js'
 import {
   ALLOWED_AUDIO_EXTS,
@@ -46,7 +46,15 @@ function AdminMediaManager({ mediaId, onMediaUpdated, onClose }) {
   const [subPreview, setSubPreview] = useState(null)
   const [viewedVtt, setViewedVtt] = useState(null)
   const [editingMeta, setEditingMeta] = useState(false)
-  const [metaForm, setMetaForm] = useState({ title: '', genre: '', year: '', country: '', ageRating: 'UA 13+', kidsFriendly: false, description: '' })
+  const [metaForm, setMetaForm] = useState({
+    title: '', genre: '', year: '', country: '', ageRating: 'UA 13+', kidsFriendly: false, description: '',
+    accessTier: 'FREE', purchasePrice: '', rentalPrice: '', rentalHours: '48',
+    introStartSeconds: '', introEndSeconds: '', recapStartSeconds: '', recapEndSeconds: '', creditsStartSeconds: '',
+  })
+  const onMediaUpdatedRef = useRef(onMediaUpdated)
+  useEffect(() => {
+    onMediaUpdatedRef.current = onMediaUpdated
+  }, [onMediaUpdated])
 
   useEffect(() => {
     let cancelled = false
@@ -54,7 +62,7 @@ function AdminMediaManager({ mediaId, onMediaUpdated, onClose }) {
       .then((res) => {
         if (cancelled) return
         setAssets(res)
-        if (res?.media) onMediaUpdated?.(res.media)
+        if (res?.media) onMediaUpdatedRef.current?.(res.media)
       })
       .catch((err) => {
         if (!cancelled) setError(err?.message || 'Unable to load media details')
@@ -63,7 +71,7 @@ function AdminMediaManager({ mediaId, onMediaUpdated, onClose }) {
         if (!cancelled) setLoading(false)
       })
     return () => { cancelled = true }
-  }, [mediaId, onMediaUpdated])
+  }, [mediaId])
 
   const statusUpper = String(assets?.processingStatus || '').toUpperCase()
   const isProcessing = IN_PROGRESS_STATUSES.has(statusUpper)
@@ -74,12 +82,12 @@ function AdminMediaManager({ mediaId, onMediaUpdated, onClose }) {
       cineflickApi.getAdminMediaAssets(mediaId)
         .then((res) => {
           setAssets(res)
-          if (res?.media) onMediaUpdated?.(res.media)
+          if (res?.media) onMediaUpdatedRef.current?.(res.media)
         })
         .catch(() => {})
     }, 2000)
     return () => clearInterval(timer)
-  }, [isProcessing, mediaId, onMediaUpdated])
+  }, [isProcessing, mediaId])
 
   async function refreshAssets() {
     const res = await cineflickApi.getAdminMediaAssets(mediaId)
@@ -141,6 +149,15 @@ function AdminMediaManager({ mediaId, onMediaUpdated, onClose }) {
       ageRating: m.ageRating || 'UA 13+',
       kidsFriendly: Boolean(m.kidsFriendly),
       description: m.description || '',
+      accessTier: m.accessTier || 'FREE',
+      purchasePrice: m.purchasePrice ? String(m.purchasePrice) : '',
+      rentalPrice: m.rentalPrice ? String(m.rentalPrice) : '',
+      rentalHours: m.rentalHours ? String(m.rentalHours) : '48',
+      introStartSeconds: assets?.introStartSeconds != null ? String(assets.introStartSeconds) : '',
+      introEndSeconds: assets?.introEndSeconds != null ? String(assets.introEndSeconds) : '',
+      recapStartSeconds: assets?.recapStartSeconds != null ? String(assets.recapStartSeconds) : '',
+      recapEndSeconds: assets?.recapEndSeconds != null ? String(assets.recapEndSeconds) : '',
+      creditsStartSeconds: assets?.creditsStartSeconds != null ? String(assets.creditsStartSeconds) : '',
     })
     setEditingMeta((v) => !v)
   }
@@ -149,10 +166,19 @@ function AdminMediaManager({ mediaId, onMediaUpdated, onClose }) {
     e.preventDefault()
     setError('')
     setActionBusy(true)
+    const toOptionalSec = (val) => (String(val ?? '').trim() === '' ? -1 : Number(val))
     try {
       const res = await cineflickApi.updateAdminContent(mediaId, {
         ...metaForm,
         year: metaForm.year ? Number(metaForm.year) : undefined,
+        purchasePrice: metaForm.purchasePrice ? Number(metaForm.purchasePrice) : 0,
+        rentalPrice: metaForm.rentalPrice ? Number(metaForm.rentalPrice) : 0,
+        rentalHours: metaForm.rentalHours ? Number(metaForm.rentalHours) : 48,
+        introStartSeconds: toOptionalSec(metaForm.introStartSeconds),
+        introEndSeconds: toOptionalSec(metaForm.introEndSeconds),
+        recapStartSeconds: toOptionalSec(metaForm.recapStartSeconds),
+        recapEndSeconds: toOptionalSec(metaForm.recapEndSeconds),
+        creditsStartSeconds: toOptionalSec(metaForm.creditsStartSeconds),
       })
       setAssets(res)
       if (res?.media) onMediaUpdated?.(res.media)
@@ -495,6 +521,18 @@ function AdminMediaManager({ mediaId, onMediaUpdated, onClose }) {
             <input checked={metaForm.kidsFriendly} onChange={(e) => setMetaForm((p) => ({ ...p, kidsFriendly: e.target.checked }))} type="checkbox" />
             Kids-Friendly
           </label>
+          <select className={`${inputClass} bg-[#18181f]`} onChange={(e) => setMetaForm((p) => ({ ...p, accessTier: e.target.value }))} value={metaForm.accessTier}>
+            <option value="FREE">Unsubscription (Free — Every user)</option>
+            <option value="PREMIUM">Subscription (Paid — Subscribers only)</option>
+          </select>
+          <input className={inputClass} min="0" onChange={(e) => setMetaForm((p) => ({ ...p, purchasePrice: e.target.value }))} placeholder="Buy Price INR (optional)" type="number" value={metaForm.purchasePrice} />
+          <input className={inputClass} min="0" onChange={(e) => setMetaForm((p) => ({ ...p, rentalPrice: e.target.value }))} placeholder="Rent Price INR (optional)" type="number" value={metaForm.rentalPrice} />
+          <input className={inputClass} min="1" onChange={(e) => setMetaForm((p) => ({ ...p, rentalHours: e.target.value }))} placeholder="Rental Hours (48)" type="number" value={metaForm.rentalHours} />
+          <input className={inputClass} min="0" onChange={(e) => setMetaForm((p) => ({ ...p, introStartSeconds: e.target.value }))} placeholder="Intro Start (sec, optional)" type="number" value={metaForm.introStartSeconds} />
+          <input className={inputClass} min="0" onChange={(e) => setMetaForm((p) => ({ ...p, introEndSeconds: e.target.value }))} placeholder="Intro End (sec, optional)" type="number" value={metaForm.introEndSeconds} />
+          <input className={inputClass} min="0" onChange={(e) => setMetaForm((p) => ({ ...p, recapStartSeconds: e.target.value }))} placeholder="Recap Start (sec, optional)" type="number" value={metaForm.recapStartSeconds} />
+          <input className={inputClass} min="0" onChange={(e) => setMetaForm((p) => ({ ...p, recapEndSeconds: e.target.value }))} placeholder="Recap End (sec, optional)" type="number" value={metaForm.recapEndSeconds} />
+          <input className={inputClass} min="0" onChange={(e) => setMetaForm((p) => ({ ...p, creditsStartSeconds: e.target.value }))} placeholder="Credits Start (sec, optional)" type="number" value={metaForm.creditsStartSeconds} />
           <textarea className="min-h-16 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-xs text-white outline-none sm:col-span-3" onChange={(e) => setMetaForm((p) => ({ ...p, description: e.target.value }))} placeholder="Description" value={metaForm.description} />
           <div className="flex justify-end gap-2 sm:col-span-3">
             <button className={secondaryBtnClass} onClick={() => setEditingMeta(false)} type="button">Cancel</button>

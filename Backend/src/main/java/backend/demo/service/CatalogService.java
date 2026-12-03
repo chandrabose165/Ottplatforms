@@ -38,6 +38,10 @@ public class CatalogService {
     private final SubtitleTrackRepository subtitleRepo;
     private final UserSubscriptionRepository subscriptionRepo;
     private final ParentalPolicyService parentalPolicy;
+    private final PaymentService paymentService;
+    private final UserAccountRepository userRepo;
+    private final MediaStorageService storageService;
+    private final MediaProcessingService processingService;
 
     public CatalogService(
             MediaItemRepository mediaRepo,
@@ -58,7 +62,11 @@ public class CatalogService {
             AudioTrackRepository audioRepo,
             SubtitleTrackRepository subtitleRepo,
             UserSubscriptionRepository subscriptionRepo,
-            ParentalPolicyService parentalPolicy) {
+            ParentalPolicyService parentalPolicy,
+            PaymentService paymentService,
+            UserAccountRepository userRepo,
+            MediaStorageService storageService,
+            MediaProcessingService processingService) {
         this.mediaRepo = mediaRepo;
         this.seasonRepo = seasonRepo;
         this.episodeRepo = episodeRepo;
@@ -78,6 +86,10 @@ public class CatalogService {
         this.subtitleRepo = subtitleRepo;
         this.subscriptionRepo = subscriptionRepo;
         this.parentalPolicy = parentalPolicy;
+        this.paymentService = paymentService;
+        this.userRepo = userRepo;
+        this.storageService = storageService;
+        this.processingService = processingService;
     }
 
     public List<MediaResponse> getCatalog(
@@ -96,6 +108,7 @@ public class CatalogService {
         String query = q != null ? q.trim().toLowerCase() : "";
 
         return all.stream()
+                .filter(MediaItem::isAvailableToUsers)
                 .filter(item -> parentalPolicy.isAllowedForViewer(item, userId, profileId))
                 .map(item -> DtoMapper.toMediaResponse(
                         item,
@@ -132,6 +145,7 @@ public class CatalogService {
         Set<String> seenIds = new HashSet<>();
 
         List<MediaItem> allAllowed = mediaRepo.findByInCatalogTrueAndPublishedTrueOrderByCreatedAtDesc().stream()
+                .filter(MediaItem::isAvailableToUsers)
                 .filter(item -> parentalPolicy.isAllowedForViewer(item, userId, profileId))
                 .toList();
 
@@ -139,7 +153,9 @@ public class CatalogService {
         allAllowed.stream()
                 .filter(m -> "Movie".equalsIgnoreCase(m.getType()) && !m.isKidsFriendly())
                 .limit(2)
-                .map(m -> withRecentBadge(DtoMapper.toMediaResponse(m, m.getProgress() != null ? m.getProgress() : 0, true), "Movies · Recent"))
+                .map(m -> withResolvedPreview(
+                        m,
+                        withRecentBadge(DtoMapper.toMediaResponse(m, m.getProgress() != null ? m.getProgress() : 0, true), "Movies · Recent")))
                 .forEach(dto -> {
                     if (seenIds.add(dto.id())) banner.add(dto);
                 });
@@ -148,7 +164,9 @@ public class CatalogService {
         allAllowed.stream()
                 .filter(m -> "Series".equalsIgnoreCase(m.getType()) && !m.isKidsFriendly())
                 .limit(2)
-                .map(m -> withRecentBadge(DtoMapper.toMediaResponse(m, m.getProgress() != null ? m.getProgress() : 0, true), "Series · Recent"))
+                .map(m -> withResolvedPreview(
+                        m,
+                        withRecentBadge(DtoMapper.toMediaResponse(m, m.getProgress() != null ? m.getProgress() : 0, true), "Series · Recent")))
                 .forEach(dto -> {
                     if (seenIds.add(dto.id())) banner.add(dto);
                 });
@@ -206,6 +224,11 @@ public class CatalogService {
         return banner;
     }
 
+    private MediaResponse withResolvedPreview(MediaItem item, MediaResponse dto) {
+        // Banner video plays only when the admin added a trailer video file / trailer URL.
+        return dto;
+    }
+
     private MediaResponse withRecentBadge(MediaResponse dto, String moduleBadge) {
         String badge = (dto.badge() != null && !dto.badge().isBlank()) ? dto.badge() : moduleBadge;
         return new MediaResponse(
@@ -217,7 +240,8 @@ public class CatalogService {
                 dto.processingStatus(), dto.processingProgress(), dto.hlsAvailable(),
                 dto.country(), dto.ageRating(), dto.kidsFriendly(),
                 dto.contentCategory(), dto.targetAgeGroup(),
-                dto.backdropUrl(), dto.trailerUrl(), dto.thumbnailUrl()
+                dto.backdropUrl(), dto.trailerUrl(), dto.thumbnailUrl(),
+                dto.accessTier(), dto.purchasePrice(), dto.rentalPrice(), dto.rentalHours(), dto.publishAt(), dto.availableUntil()
         );
     }
 
@@ -264,7 +288,13 @@ public class CatalogService {
                 null,
                 c.getLogoUrl(),
                 null,
-                c.getLogoUrl()
+                c.getLogoUrl(),
+                "FREE",
+                null,
+                null,
+                48,
+                null,
+                null
         );
     }
 
@@ -308,6 +338,12 @@ public class CatalogService {
                 null,
                 null,
                 null,
+                null,
+                "FREE",
+                null,
+                null,
+                48,
+                null,
                 null
         );
     }
@@ -346,13 +382,19 @@ public class CatalogService {
                 null,
                 g.getLaunchUrl(),
                 null,
-                g.getImage()
+                g.getImage(),
+                "FREE",
+                null,
+                null,
+                48,
+                null,
+                null
         );
     }
 
     public MediaResponse getMediaById(String id, Long userId, String profileId) {
         MediaItem item = mediaRepo.findById(id)
-                .filter(MediaItem::isPublished)
+                .filter(MediaItem::isAvailableToUsers)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Media title not found"));
         parentalPolicy.enforceAllowedForPlayback(item, userId, profileId);
         Map<String, Integer> profileProgress = loadProfileProgress(userId, profileId);
@@ -452,7 +494,7 @@ public class CatalogService {
 
     public SeriesDetailsResponse getSeriesDetails(String seriesId, Long userId, String profileId) {
         MediaItem series = mediaRepo.findById(seriesId)
-                .filter(m -> m.isPublished() && "Series".equalsIgnoreCase(m.getType()))
+                .filter(m -> m.isAvailableToUsers() && "Series".equalsIgnoreCase(m.getType()))
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Series not found"));
         parentalPolicy.enforceAllowedForPlayback(series, userId, profileId);
 
@@ -498,6 +540,7 @@ public class CatalogService {
         }
 
         List<MediaResponse> similar = mediaRepo.findByInCatalogTrueAndPublishedTrueOrderByCreatedAtDesc().stream()
+                .filter(MediaItem::isAvailableToUsers)
                 .filter(m -> !m.getId().equals(series.getId()) && "Series".equalsIgnoreCase(m.getType()))
                 .filter(m -> parentalPolicy.isAllowedForViewer(m, userId, profileId))
                 .limit(6)
@@ -521,7 +564,7 @@ public class CatalogService {
                 .filter(Season::isPublished)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Season not found"));
         MediaItem series = mediaRepo.findById(season.getSeriesId())
-                .filter(MediaItem::isPublished)
+                .filter(MediaItem::isAvailableToUsers)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Series not found"));
         parentalPolicy.enforceAllowedForPlayback(series, userId, profileId);
         return episodeRepo.findBySeasonIdOrderByEpisodeNumberAsc(seasonId).stream()
@@ -538,7 +581,7 @@ public class CatalogService {
                 .filter(Season::isPublished)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Season not found"));
         MediaItem series = mediaRepo.findById(ep.getSeriesId())
-                .filter(MediaItem::isPublished)
+                .filter(MediaItem::isAvailableToUsers)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Series not found"));
 
         String profileId = (profileIdParam != null && !profileIdParam.isBlank()) ? profileIdParam.trim() : "Person";
@@ -548,9 +591,12 @@ public class CatalogService {
         ProfileWatchRecord record = userId != null
                 ? watchRepo.findByUserIdAndProfileIdAndMediaId(userId, profileId, assetKey).orElse(null)
                 : null;
-        boolean hasSub = userId != null && subscriptionRepo.findByUserId(userId)
-                .map(s -> s.isActive() && s.getExpiresAt() > System.currentTimeMillis())
+        boolean isAdmin = userId != null && userRepo.findById(userId)
+                .map(u -> "ADMIN".equalsIgnoreCase(u.getRole()))
                 .orElse(false);
+        boolean hasSub = userId != null && paymentService.hasActiveSubscription(userId);
+        boolean accessGranted = paymentService.hasMediaAccess(userId, series, isAdmin);
+        boolean requiresPayment = !accessGranted;
 
         Episode nextEp = findNextEpisode(series.getId(), season, ep);
         Integer nextSeasonNum = null;
@@ -618,9 +664,9 @@ public class CatalogService {
                 profileId,
                 record != null ? record.getProgress() : 0,
                 record != null ? record.getElapsedSeconds() : 0,
-                hasSub,
-                hlsAvailable,
-                hlsAvailable ? "/api/episodes/" + ep.getId() + "/hls/master.m3u8" : null,
+                hasSub || accessGranted,
+                hlsAvailable && accessGranted,
+                (hlsAvailable && accessGranted) ? "/api/episodes/" + ep.getId() + "/hls/master.m3u8" : null,
                 ep.getProcessingStatus() != null ? ep.getProcessingStatus() : "READY",
                 nextEp != null ? nextEp.getId() : null,
                 nextSeasonNum,
@@ -634,7 +680,25 @@ public class CatalogService {
                 audioTracks,
                 selectedSubtitles,
                 availableSubtitles,
-                subtitleTracks
+                subtitleTracks,
+                accessGranted,
+                requiresPayment,
+                series.getAccessTier() != null ? series.getAccessTier() : "FREE",
+                series.getPurchasePrice(),
+                series.getRentalPrice(),
+                series.getRentalHours(),
+                ep.getDurationSeconds(),
+                nextEp != null
+                        ? (nextEp.getThumbnailUrl() != null && !nextEp.getThumbnailUrl().isBlank()
+                                ? nextEp.getThumbnailUrl()
+                                : series.getImage())
+                        : null,
+                nextEp != null ? nextEp.getDuration() : null,
+                ep.getIntroStartSeconds(),
+                ep.getIntroEndSeconds(),
+                ep.getRecapStartSeconds(),
+                ep.getRecapEndSeconds(),
+                ep.getCreditsStartSeconds()
         );
     }
 
@@ -854,6 +918,7 @@ public class CatalogService {
         boolean allAges = isAll(ageGroup);
 
         return mediaRepo.findByKidsFriendlyTrueAndPublishedTrueOrderByCreatedAtDesc().stream()
+                .filter(MediaItem::isAvailableToUsers)
                 .filter(item -> parentalPolicy.isAllowedForViewer(item, userId, profileId))
                 .map(DtoMapper::toMediaResponse)
                 .filter(m -> {
@@ -874,7 +939,7 @@ public class CatalogService {
 
     public MediaDetailsResponse getMediaDetails(String id, Long userId, String profileId) {
         MediaItem item = mediaRepo.findById(id)
-                .filter(MediaItem::isPublished)
+                .filter(MediaItem::isAvailableToUsers)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Media title not found"));
         parentalPolicy.enforceAllowedForPlayback(item, userId, profileId);
 
@@ -893,6 +958,7 @@ public class CatalogService {
                 : List.of();
 
         List<MediaResponse> similar = mediaRepo.findByInCatalogTrueAndPublishedTrueOrderByCreatedAtDesc().stream()
+                .filter(MediaItem::isAvailableToUsers)
                 .filter(m -> !m.getId().equals(item.getId()))
                 .filter(m -> parentalPolicy.isAllowedForViewer(m, userId, profileId))
                 .filter(m -> m.getGenre().equalsIgnoreCase(item.getGenre()) || m.getType().equalsIgnoreCase(item.getType()))
@@ -934,7 +1000,12 @@ public class CatalogService {
                 wr != null ? wr.getElapsedSeconds() : 0,
                 loadQualityOptions(key),
                 loadAudioOptions(key),
-                loadSubtitleOptions(key, "/api/episodes/" + ep.getId() + "/subtitles.vtt")
+                loadSubtitleOptions(key, "/api/episodes/" + ep.getId() + "/subtitles.vtt"),
+                ep.getIntroStartSeconds(),
+                ep.getIntroEndSeconds(),
+                ep.getRecapStartSeconds(),
+                ep.getRecapEndSeconds(),
+                ep.getCreditsStartSeconds()
         );
     }
 
@@ -1106,7 +1177,7 @@ public class CatalogService {
         for (String id : activeIds) {
             if (!pool.containsKey(id)) {
                 mediaRepo.findById(id)
-                        .filter(MediaItem::isPublished)
+                        .filter(MediaItem::isAvailableToUsers)
                         .map(DtoMapper::toMediaResponse)
                         .filter(m -> isAll(genre) || matchesGenre(m, genre))
                         .ifPresent(m -> pool.put(m.id(), m));

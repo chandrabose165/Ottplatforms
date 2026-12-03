@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { cineflickApi } from '../api/cineflickApi.js'
 import Icon from './Icon.jsx'
+import BrandLogo from './BrandLogo.jsx'
 import { subscriptionPlans as defaultSubscriptionPlans } from '../data/catalog.js'
 
 /* ─── Categories ─── */
@@ -127,12 +128,7 @@ export default function LandingPage({
 
           {/* Logo */}
           <a aria-label="Cineflick home" className="flex items-center gap-2.5" href="#hero">
-            <span className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-red-500 to-orange-500 shadow-lg shadow-red-900/40">
-              <Icon name="play" className="ml-0.5 h-4 w-4 fill-white text-white" />
-            </span>
-            <span className="text-xl font-black tracking-tight">
-              Cine<span className="text-red-500">flick</span>
-            </span>
+            <BrandLogo className="h-9 w-[150px] object-contain sm:h-10 sm:w-[170px]" />
           </a>
 
           {/* Nav links */}
@@ -575,12 +571,7 @@ export default function LandingPage({
         <div className="mx-auto max-w-[1400px] px-5 py-10 sm:px-8 lg:px-12">
           <div className="flex flex-col items-center justify-between gap-6 sm:flex-row">
             <a className="flex items-center gap-2.5" href="#hero" aria-label="Cineflick">
-              <span className="grid h-8 w-8 place-items-center rounded-xl bg-gradient-to-br from-red-500 to-orange-500">
-                <Icon name="play" className="ml-0.5 h-3.5 w-3.5 fill-white text-white" />
-              </span>
-              <span className="text-lg font-black">
-                Cine<span className="text-red-500">flick</span>
-              </span>
+              <BrandLogo className="h-8 w-[132px] object-contain" />
             </a>
             <div className="flex flex-wrap justify-center gap-5 text-xs text-slate-500">
               {['Privacy Policy', 'Terms of Service', 'Help Centre', 'Contact Us'].map((l) => (

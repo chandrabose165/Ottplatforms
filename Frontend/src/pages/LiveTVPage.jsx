@@ -57,7 +57,7 @@ function LiveTVPage({ onPlay }) {
   }
 
   return (
-    <>
+    <div className="mx-auto w-full max-w-[1440px]">
       <PageHeader title="Live TV" icon="live" />
 
       <div className="mb-6 flex flex-wrap items-center gap-3">
@@ -172,7 +172,7 @@ function LiveTVPage({ onPlay }) {
           No live channels available yet.
         </div>
       )}
-    </>
+    </div>
   )
 }
 

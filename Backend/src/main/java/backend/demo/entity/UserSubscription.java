@@ -44,6 +44,57 @@ public class UserSubscription {
     @Column(nullable = false)
     private Instant createdAt = Instant.now();
 
+    @Column(nullable = false, length = 30, columnDefinition = "varchar(30) default 'ACTIVE'")
+    private String status = "ACTIVE";
+
+    @Column(nullable = false, length = 20, columnDefinition = "varchar(20) default 'MONTHLY'")
+    private String billingCycle = "MONTHLY";
+
+    @Column(nullable = false, columnDefinition = "boolean default true")
+    private boolean autoRenew = true;
+
+    @Column(nullable = false, columnDefinition = "boolean default false")
+    private boolean cancelAtPeriodEnd = false;
+
+    @Column
+    private Instant cancelledAt;
+
+    @Column
+    private Instant currentPeriodStart;
+
+    @Column
+    private Instant currentPeriodEnd;
+
+    @Column
+    private Instant nextBillingAt;
+
+    @Column
+    private Instant gracePeriodEndsAt;
+
+    @Column(unique = true, length = 80)
+    private String razorpaySubscriptionId;
+
+    @Column(length = 80)
+    private String razorpayPlanId;
+
+    @Column(length = 20)
+    private String razorpayMode;
+
+    @Column(length = 40)
+    private String pendingPlanId;
+
+    @Column(length = 20)
+    private String pendingBillingCycle;
+
+    @Column(name = "latest_transaction_id", length = 40)
+    private String latestTransactionId;
+
+    @Column(name = "last_webhook_epoch")
+    private Long lastWebhookEpoch;
+
+    @Column
+    private Instant updatedAt = Instant.now();
+
     public Long getId() {
         return id;
     }
@@ -138,5 +189,156 @@ public class UserSubscription {
 
     public void setCreatedAt(Instant createdAt) {
         this.createdAt = createdAt;
+    }
+
+    public String getStatus() {
+        return status;
+    }
+
+    public void setStatus(String status) {
+        this.status = status;
+    }
+
+    public String getBillingCycle() {
+        return billingCycle;
+    }
+
+    public void setBillingCycle(String billingCycle) {
+        this.billingCycle = billingCycle;
+    }
+
+    public boolean isAutoRenew() {
+        return autoRenew;
+    }
+
+    public void setAutoRenew(boolean autoRenew) {
+        this.autoRenew = autoRenew;
+    }
+
+    public boolean isCancelAtPeriodEnd() {
+        return cancelAtPeriodEnd;
+    }
+
+    public void setCancelAtPeriodEnd(boolean cancelAtPeriodEnd) {
+        this.cancelAtPeriodEnd = cancelAtPeriodEnd;
+    }
+
+    public Instant getCancelledAt() {
+        return cancelledAt;
+    }
+
+    public void setCancelledAt(Instant cancelledAt) {
+        this.cancelledAt = cancelledAt;
+    }
+
+    public Instant getCurrentPeriodStart() {
+        return currentPeriodStart;
+    }
+
+    public void setCurrentPeriodStart(Instant currentPeriodStart) {
+        this.currentPeriodStart = currentPeriodStart;
+    }
+
+    public Instant getCurrentPeriodEnd() {
+        return currentPeriodEnd;
+    }
+
+    public void setCurrentPeriodEnd(Instant currentPeriodEnd) {
+        this.currentPeriodEnd = currentPeriodEnd;
+    }
+
+    public Instant getNextBillingAt() {
+        return nextBillingAt;
+    }
+
+    public void setNextBillingAt(Instant nextBillingAt) {
+        this.nextBillingAt = nextBillingAt;
+    }
+
+    public Instant getGracePeriodEndsAt() {
+        return gracePeriodEndsAt;
+    }
+
+    public void setGracePeriodEndsAt(Instant gracePeriodEndsAt) {
+        this.gracePeriodEndsAt = gracePeriodEndsAt;
+    }
+
+    public String getRazorpaySubscriptionId() {
+        return razorpaySubscriptionId;
+    }
+
+    public void setRazorpaySubscriptionId(String razorpaySubscriptionId) {
+        this.razorpaySubscriptionId = razorpaySubscriptionId;
+    }
+
+    public String getRazorpayPlanId() {
+        return razorpayPlanId;
+    }
+
+    public void setRazorpayPlanId(String razorpayPlanId) {
+        this.razorpayPlanId = razorpayPlanId;
+    }
+
+    public String getRazorpayMode() {
+        return razorpayMode;
+    }
+
+    public void setRazorpayMode(String razorpayMode) {
+        this.razorpayMode = razorpayMode;
+    }
+
+    public String getPendingPlanId() {
+        return pendingPlanId;
+    }
+
+    public void setPendingPlanId(String pendingPlanId) {
+        this.pendingPlanId = pendingPlanId;
+    }
+
+    public String getPendingBillingCycle() {
+        return pendingBillingCycle;
+    }
+
+    public void setPendingBillingCycle(String pendingBillingCycle) {
+        this.pendingBillingCycle = pendingBillingCycle;
+    }
+
+    public String getLatestTransactionId() {
+        return latestTransactionId;
+    }
+
+    public void setLatestTransactionId(String latestTransactionId) {
+        this.latestTransactionId = latestTransactionId;
+    }
+
+    public Long getLastWebhookEpoch() {
+        return lastWebhookEpoch;
+    }
+
+    public void setLastWebhookEpoch(Long lastWebhookEpoch) {
+        this.lastWebhookEpoch = lastWebhookEpoch;
+    }
+
+    public Instant getUpdatedAt() {
+        return updatedAt;
+    }
+
+    public void setUpdatedAt(Instant updatedAt) {
+        this.updatedAt = updatedAt;
+    }
+
+    public boolean isCurrentlyEntitled(Instant now) {
+        long nowMs = now.toEpochMilli();
+        String st = status != null ? status.toUpperCase() : "";
+        if ("ACTIVE".equals(st)) {
+            return expiresAt != null && expiresAt > nowMs;
+        }
+        if ("CANCELLED".equals(st) || "COMPLETED".equals(st)) {
+            return active && expiresAt != null && expiresAt > nowMs;
+        }
+        if ("PAST_DUE".equals(st) || "HALTED".equals(st)) {
+            return gracePeriodEndsAt != null && gracePeriodEndsAt.isAfter(now);
+        }
+        return false;
     }
 }

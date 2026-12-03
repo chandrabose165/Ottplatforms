@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { cineflickApi, getAuthToken } from '../api/cineflickApi.js'
 import Icon from './Icon.jsx'
+import BrandLogo from './BrandLogo.jsx'
 
 const navLinks = ['Home', 'Movies', 'Series', 'Live TV', 'Sports', 'Games', 'Kids']
 const filterOptions = {
@@ -9,6 +10,7 @@ const filterOptions = {
   language: ['All', 'English', 'Telugu', 'Hindi', 'Tamil', 'Kannada', 'Malayalam'],
 }
 const profileLinks = [
+  { icon: 'crown', label: 'Subscription' },
   { icon: 'clock', label: 'Watch History' },
   { icon: 'download', label: 'Downloads' },
   { icon: 'shield', label: 'Parental Controls' },
@@ -16,7 +18,22 @@ const profileLinks = [
   { icon: 'settings', label: 'Settings' },
 ]
 
-function TopBar({ search, onSearch, filters, onFiltersChange, activeNav, user, membership, onNavigate, onLogout }) {
+function TopBar({
+  search,
+  onSearch,
+  autoFocusSearch = false,
+  filters,
+  onFiltersChange,
+  activeNav,
+  user,
+  membership,
+  onNavigate,
+  onLogout,
+  showBrand = true,
+  showNavigation = true,
+  sidebarLayout = false,
+}) {
+  const searchInputRef = useRef(null)
   const [focused, setFocused] = useState(false)
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [avatarOpen, setAvatarOpen] = useState(false)
@@ -26,6 +43,15 @@ function TopBar({ search, onSearch, filters, onFiltersChange, activeNav, user, m
   const displayName = user?.name || 'Varisa Chandrabose'
   const displayEmail = user?.email || 'varisa@gmail.com'
   const avatarInitial = displayName.trim().charAt(0).toUpperCase() || 'V'
+
+  useEffect(() => {
+    if (!autoFocusSearch) return
+    const input = searchInputRef.current
+    if (!input) return
+    input.focus()
+    const len = input.value.length
+    input.setSelectionRange(len, len)
+  }, [autoFocusSearch])
 
   useEffect(() => {
     if (!getAuthToken()) return undefined
@@ -70,47 +96,46 @@ function TopBar({ search, onSearch, filters, onFiltersChange, activeNav, user, m
   }
 
   return (
-    <header className="sticky top-0 z-30 border-b border-white/[0.07] bg-midnight-950/90 backdrop-blur-md">
-      <div className="mx-auto flex h-16 max-w-[1400px] items-center gap-2 px-3 sm:gap-3 sm:px-6 lg:px-10">
-        <button
-          aria-label="Go to Cineflick home"
-          className="flex shrink-0 items-center gap-2"
-          onClick={() => onNavigate('Home')}
-          type="button"
-        >
-          <img
-            alt="Cineflick"
-            className="h-7 w-28 object-contain sm:h-9 sm:w-44"
-            draggable="false"
-            src="/cineflick-navbar-logo.png"
-          />
-        </button>
+    <header className={`sticky top-0 z-30 border-b border-white/[0.07] bg-midnight-950/90 backdrop-blur-md ${sidebarLayout ? 'hidden lg:block' : ''}`}>
+      <div className={`mx-auto flex h-16 max-w-[1400px] items-center gap-2 px-3 sm:gap-3 sm:px-6 lg:px-10 ${sidebarLayout ? 'lg:pl-[288px]' : ''}`}>
+        {showBrand && (
+          <button
+            aria-label="Go to Cineflick home"
+            className="flex shrink-0 items-center gap-2"
+            onClick={() => onNavigate('Home')}
+            type="button"
+          >
+            <BrandLogo className="h-7 w-28 object-contain sm:h-9 sm:w-44" />
+          </button>
+        )}
 
-        <nav
-          aria-label="Main navigation"
-          className="ml-2 min-w-0 flex-1 overflow-x-auto [scrollbar-width:none] sm:ml-12 [&::-webkit-scrollbar]:hidden"
-        >
-          <div className="flex min-w-max items-center gap-0.5 sm:gap-1">
-            {navLinks.map((link) => (
-              <button
-                aria-current={activeNav === link ? 'page' : undefined}
-                className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[10px] font-medium transition sm:px-3 sm:text-xs lg:px-3.5 lg:text-sm ${
-                  activeNav === link
-                    ? 'bg-blue-500 text-white'
-                    : 'text-slate-400 hover:bg-white/[0.07] hover:text-white'
-                }`}
-                key={link}
-                onClick={() => onNavigate(link)}
-                type="button"
-              >
-                {link}
-              </button>
-            ))}
-          </div>
-        </nav>
+        {showNavigation && (
+          <nav
+            aria-label="Main navigation"
+            className="ml-2 min-w-0 flex-1 overflow-x-auto [scrollbar-width:none] sm:ml-12 [&::-webkit-scrollbar]:hidden"
+          >
+            <div className="flex min-w-max items-center gap-0.5 sm:gap-1">
+              {navLinks.map((link) => (
+                <button
+                  aria-current={activeNav === link ? 'page' : undefined}
+                  className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[10px] font-medium transition sm:px-3 sm:text-xs lg:px-3.5 lg:text-sm ${
+                    activeNav === link
+                      ? 'bg-red-600 text-white'
+                      : 'text-slate-400 hover:bg-white/[0.07] hover:text-white'
+                  }`}
+                  key={link}
+                  onClick={() => onNavigate(link)}
+                  type="button"
+                >
+                  {link}
+                </button>
+              ))}
+            </div>
+          </nav>
+        )}
 
         <div
-          className="relative w-[112px] shrink-0 sm:w-44 md:w-56 lg:w-64"
+          className={`relative w-[112px] shrink-0 sm:w-44 md:w-56 lg:w-64 ${sidebarLayout ? 'lg:ml-auto' : ''}`}
           onBlur={(event) => {
             if (!event.currentTarget.contains(event.relatedTarget)) {
               setFocused(false)
@@ -135,6 +160,7 @@ function TopBar({ search, onSearch, filters, onFiltersChange, activeNav, user, m
                 setFiltersOpen(true)
               }}
               placeholder="Search..."
+              ref={searchInputRef}
               value={search}
             />
             {activeFilterCount > 0 && (

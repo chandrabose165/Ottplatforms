@@ -3,6 +3,7 @@ import { cineflickApi } from '../api/cineflickApi.js'
 import LoginForm from './LoginForm.jsx'
 import RegisterForm from './RegisterForm.jsx'
 import Icon from './Icon.jsx'
+import BrandLogo from './BrandLogo.jsx'
 
 /* Cinematic background images (Unsplash – free) */
 const BG_IMAGES = [
@@ -39,14 +40,9 @@ function BrandLockup({ size = 'default' }) {
   const large = size === 'large'
 
   return (
-    <div aria-label="Cineflick" className="flex items-center gap-3">
-      <span className={`grid place-items-center rounded-xl bg-gradient-to-br from-red-500 to-orange-500 shadow-lg shadow-red-950/40 ${large ? 'h-12 w-12' : 'h-10 w-10'}`}>
-        <Icon name="play" className={`${large ? 'h-5 w-5' : 'h-4 w-4'} ml-0.5 fill-white text-white`} />
-      </span>
-      <span className={`font-black tracking-tight text-white ${large ? 'text-2xl' : 'text-xl'}`}>
-        Cine<span className="text-red-500">flick</span>
-      </span>
-    </div>
+    <BrandLogo
+      className={`h-auto max-w-full object-contain ${large ? 'w-[250px]' : 'w-[170px]'}`}
+    />
   )
 }
 
@@ -103,13 +99,6 @@ function AuthPage({ onLogin, onBack, onModeChange, initialMode = 'login' }) {
         description: 'Your own recommendations',
         icon: 'user',
         accent: 'from-red-500/30 to-orange-500/20',
-      },
-      {
-        id: 'Family',
-        label: 'Family',
-        description: 'A shared household profile',
-        icon: 'grid',
-        accent: 'from-orange-500/30 to-red-500/20',
       },
       {
         id: 'Kid',

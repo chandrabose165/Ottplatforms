@@ -96,6 +96,21 @@ public class Episode {
     @Column
     private Instant updatedAt = Instant.now();
 
+    @Column(name = "intro_start_seconds")
+    private Integer introStartSeconds;
+
+    @Column(name = "intro_end_seconds")
+    private Integer introEndSeconds;
+
+    @Column(name = "recap_start_seconds")
+    private Integer recapStartSeconds;
+
+    @Column(name = "recap_end_seconds")
+    private Integer recapEndSeconds;
+
+    @Column(name = "credits_start_seconds")
+    private Integer creditsStartSeconds;
+
     public String mediaAssetKey() {
         return "ep-" + id;
     }
@@ -314,5 +329,45 @@ public class Episode {
 
     public void setUpdatedAt(Instant updatedAt) {
         this.updatedAt = updatedAt;
+    }
+
+    public Integer getIntroStartSeconds() {
+        return introStartSeconds;
+    }
+
+    public void setIntroStartSeconds(Integer introStartSeconds) {
+        this.introStartSeconds = introStartSeconds;
+    }
+
+    public Integer getIntroEndSeconds() {
+        return introEndSeconds;
+    }
+
+    public void setIntroEndSeconds(Integer introEndSeconds) {
+        this.introEndSeconds = introEndSeconds;
+    }
+
+    public Integer getRecapStartSeconds() {
+        return recapStartSeconds;
+    }
+
+    public void setRecapStartSeconds(Integer recapStartSeconds) {
+        this.recapStartSeconds = recapStartSeconds;
+    }
+
+    public Integer getRecapEndSeconds() {
+        return recapEndSeconds;
+    }
+
+    public void setRecapEndSeconds(Integer recapEndSeconds) {
+        this.recapEndSeconds = recapEndSeconds;
+    }
+
+    public Integer getCreditsStartSeconds() {
+        return creditsStartSeconds;
+    }
+
+    public void setCreditsStartSeconds(Integer creditsStartSeconds) {
+        this.creditsStartSeconds = creditsStartSeconds;
     }
 }

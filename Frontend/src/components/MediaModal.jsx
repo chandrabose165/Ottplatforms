@@ -1,8 +1,22 @@
 import { useEffect, useState } from 'react'
 import { cineflickApi, getAuthToken } from '../api/cineflickApi.js'
 import Icon from './Icon.jsx'
+import RazorpayPaymentModal from './RazorpayPaymentModal.jsx'
 
-function MediaModal({ media, profileId = 'Person', initialRating = 0, onClose, onPlay, onRate, onRateComplete, onSelectMedia }) {
+function MediaModal({
+  media,
+  plans = [],
+  profileId = 'Person',
+  initialRating = 0,
+  isFavorite = false,
+  onFavorite,
+  onClose,
+  onPlay,
+  onRate,
+  onRateComplete,
+  onSelectMedia,
+  onSubscriptionUpdated,
+}) {
   const [isPlaying, setIsPlaying] = useState(false)
   const [rating, setRating] = useState(initialRating)
   const [hoverRating, setHoverRating] = useState(0)
@@ -12,6 +26,8 @@ function MediaModal({ media, profileId = 'Person', initialRating = 0, onClose, o
   const [details, setDetails] = useState(null)
   const [seriesInfo, setSeriesInfo] = useState(null)
   const [selectedSeasonIdx, setSelectedSeasonIdx] = useState(0)
+  const [entitlement, setEntitlement] = useState(null)
+  const [paymentModal, setPaymentModal] = useState(null)
 
   useEffect(() => {
     if (!media?.id) return undefined
@@ -22,6 +38,11 @@ function MediaModal({ media, profileId = 'Person', initialRating = 0, onClose, o
         setDetails(res)
         if (typeof res.userRating === 'number' && res.userRating > 0) setRating(res.userRating)
         setDownloaded(Boolean(res.downloaded))
+      })
+      .catch(() => {})
+    cineflickApi.checkMediaEntitlement(media.id)
+      .then((res) => {
+        if (!cancelled && res) setEntitlement(res)
       })
       .catch(() => {})
     if ((media.type || '').toLowerCase() === 'series') {
@@ -81,59 +102,111 @@ function MediaModal({ media, profileId = 'Person', initialRating = 0, onClose, o
       aria-label={`${media.title} details`}
     >
       <div
-        className="relative my-auto w-full max-w-[820px] overflow-hidden rounded-2xl border border-white/10 bg-midnight-900 shadow-2xl shadow-black/60"
+        className="relative my-auto w-full max-w-[880px] overflow-hidden rounded-2xl border border-white/10 bg-midnight-900 shadow-2xl shadow-black/80"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Hero image */}
-        <div className="relative aspect-[16/7] min-h-[220px] overflow-hidden bg-slate-900">
+        <div className="relative aspect-[16/8] min-h-[260px] overflow-hidden bg-slate-900">
           <img
             alt={media.title}
-            className="absolute inset-0 h-full w-full object-cover opacity-70"
-            src={media.image}
+            className="absolute inset-0 h-full w-full object-cover object-top opacity-85"
+            src={media.backdropUrl || media.image}
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-midnight-900 via-black/10 to-black/30" />
+          <div className="absolute inset-0 bg-gradient-to-t from-midnight-900 via-midnight-900/35 to-black/30" />
+          <div className="absolute inset-0 bg-gradient-to-r from-midnight-900/90 via-midnight-900/30 to-transparent" />
 
           {/* Close */}
           <button
             aria-label="Close"
-            className="absolute right-4 top-4 grid h-9 w-9 place-items-center rounded-full bg-black/50 text-white backdrop-blur hover:bg-black/70"
+            className="absolute right-4 top-4 grid h-9 w-9 place-items-center rounded-full bg-black/55 text-white backdrop-blur transition hover:bg-black/80"
             onClick={onClose}
+            type="button"
           >
             <Icon name="close" className="h-4 w-4" />
           </button>
 
           {/* Play/List on image */}
-          <div className="absolute inset-x-7 bottom-5 flex items-center gap-3 sm:inset-x-10 sm:bottom-7">
-            <button
-              className="flex h-11 items-center gap-2.5 rounded-full bg-blue-500 px-6 text-sm font-bold text-white transition hover:bg-blue-400"
-              onClick={() => {
-                const ep = seriesInfo?.continueWatchingEpisode
-                if (onPlay) {
-                  if (isSeries && ep) {
-                    const seasonNum = seriesInfo?.seasons?.find((s) => s.id === ep.seasonId)?.seasonNumber || 1
-                    onPlay({
-                      ...media,
-                      episodeId: ep.id,
-                      seriesId: media.id,
-                      title: `${media.title} · S${seasonNum}:E${ep.episodeNumber} ${ep.title}`,
-                      duration: ep.duration,
-                      elapsedSeconds: ep.elapsedSeconds || 0,
-                      progress: ep.progress || 0,
-                    })
+          <div className="absolute inset-x-7 bottom-5 flex flex-wrap items-center gap-3 sm:inset-x-10 sm:bottom-7">
+            {((entitlement && !entitlement.entitled) || (!entitlement && media.accessTier === 'PREMIUM')) ? (
+              <>
+                {plans.length > 0 && (
+                  <button
+                    className="flex h-11 items-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-6 text-xs font-bold text-white shadow-lg shadow-blue-900/40 transition hover:from-blue-500 hover:to-indigo-500"
+                    onClick={() => setPaymentModal({ mode: 'SUBSCRIPTION', plan: plans.find((p) => p.highlight) || plans[0] })}
+                    type="button"
+                  >
+                    <Icon name="crown" className="h-4 w-4" />
+                    Subscribe to Watch
+                  </button>
+                )}
+                {entitlement?.rentalPrice > 0 && (
+                  <button
+                    className="h-11 rounded-xl border border-amber-400/40 bg-amber-500/20 px-4 text-xs font-bold text-amber-200 backdrop-blur transition hover:bg-amber-500/30"
+                    onClick={() => setPaymentModal({ mode: 'MOVIE_RENTAL' })}
+                    type="button"
+                  >
+                    Rent ₹{entitlement.rentalPrice} ({entitlement.rentalHours || 48}h)
+                  </button>
+                )}
+                {entitlement?.purchasePrice > 0 && (
+                  <button
+                    className="h-11 rounded-xl border border-white/25 bg-white/10 px-4 text-xs font-bold text-white backdrop-blur transition hover:bg-white/20"
+                    onClick={() => setPaymentModal({ mode: 'MOVIE_PURCHASE' })}
+                    type="button"
+                  >
+                    Buy ₹{entitlement.purchasePrice}
+                  </button>
+                )}
+              </>
+            ) : (
+              <button
+                className="flex h-11 min-w-[180px] items-center justify-center gap-2.5 rounded-xl bg-blue-500 px-7 text-sm font-bold text-white shadow-lg shadow-red-900/30 transition hover:bg-blue-400"
+                onClick={() => {
+                  const ep = seriesInfo?.continueWatchingEpisode
+                  if (onPlay) {
+                    if (isSeries && ep) {
+                      const seasonNum = seriesInfo?.seasons?.find((s) => s.id === ep.seasonId)?.seasonNumber || 1
+                      onPlay({
+                        ...media,
+                        episodeId: ep.id,
+                        seriesId: media.id,
+                        title: `${media.title} · S${seasonNum}:E${ep.episodeNumber} ${ep.title}`,
+                        duration: ep.duration,
+                        elapsedSeconds: ep.elapsedSeconds || 0,
+                        progress: ep.progress || 0,
+                      })
+                    } else {
+                      onPlay()
+                    }
                   } else {
-                    onPlay()
+                    setIsPlaying((v) => !v)
                   }
-                } else {
-                  setIsPlaying((v) => !v)
-                }
-              }}
-            >
-              <Icon name={isPlaying ? 'pause' : 'play'} className="h-4 w-4" />
-              {isPlaying ? 'Pause' : (isSeries && seriesInfo?.continueWatchingEpisode ? 'Watch Episode' : 'Play')}
-            </button>
+                }}
+                type="button"
+              >
+                <Icon name={isPlaying ? 'pause' : 'play'} className="h-4 w-4" />
+                {isPlaying ? 'Pause' : (isSeries && seriesInfo?.continueWatchingEpisode ? 'Watch Episode' : 'Watch Now')}
+              </button>
+            )}
+            {onFavorite && (
+              <button
+                aria-label={isFavorite ? 'Remove from Watchlist' : 'Add to Watchlist'}
+                aria-pressed={isFavorite}
+                className={`grid h-11 w-11 place-items-center rounded-xl border backdrop-blur transition ${
+                  isFavorite
+                    ? 'border-[#38bdf8]/70 bg-[#095ae5]/40 text-[#93c5fd]'
+                    : 'border-white/25 bg-white/10 text-white hover:bg-white/20'
+                }`}
+                onClick={onFavorite}
+                title={isFavorite ? 'In Watchlist' : 'Add to Watchlist'}
+                type="button"
+              >
+                <Icon name={isFavorite ? 'check' : 'plus'} className="h-4 w-4" />
+              </button>
+            )}
             <button
               aria-label={downloaded ? 'Remove download' : 'Download'}
-              className={`grid h-11 w-11 place-items-center rounded-full border backdrop-blur transition ${
+              className={`grid h-11 w-11 place-items-center rounded-xl border backdrop-blur transition ${
                 downloaded
                   ? 'border-green-400/50 bg-green-500/20 text-green-300'
                   : 'border-white/25 bg-white/10 text-white hover:bg-white/20'
@@ -357,28 +430,42 @@ function MediaModal({ media, profileId = 'Person', initialRating = 0, onClose, o
             )}
 
             {activeTab === 'Similar' && (
-              <div className="mt-4 grid gap-3 sm:grid-cols-3">
+              <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
                 {(details?.similar || []).length > 0 ? (details.similar.map((sim) => (
                   <button
-                    className="flex items-center gap-2.5 rounded-xl border border-white/[0.06] bg-white/[0.03] p-2 text-left transition hover:border-white/25"
+                    className="group overflow-hidden rounded-xl border border-white/[0.06] bg-white/[0.03] text-left transition hover:border-white/25"
                     key={sim.id}
                     onClick={() => onSelectMedia?.(sim)}
                     type="button"
                   >
-                    <img alt={sim.title} className="h-12 w-9 rounded object-cover" src={sim.image} />
-                    <div className="min-w-0">
+                    <div className="aspect-[2/3] overflow-hidden bg-[#16181f]">
+                      <img alt={sim.title} className="h-full w-full object-cover transition duration-300 group-hover:scale-105" src={sim.image} />
+                    </div>
+                    <div className="p-2.5">
                       <p className="truncate text-xs font-semibold text-white">{sim.title}</p>
                       <p className="text-[10px] text-slate-500">{sim.genre} · {sim.year}</p>
                     </div>
                   </button>
                 ))) : (
-                  <p className="text-xs text-slate-500 sm:col-span-3">No similar titles found.</p>
+                  <p className="col-span-full text-xs text-slate-500">No similar titles found.</p>
                 )}
               </div>
             )}
           </div>
         </div>
       </div>
+
+      <RazorpayPaymentModal
+        media={media}
+        mode={paymentModal?.mode || 'SUBSCRIPTION'}
+        onClose={() => setPaymentModal(null)}
+        onVerified={() => {
+          cineflickApi.checkMediaEntitlement(media.id).then((res) => res && setEntitlement(res)).catch(() => {})
+          onSubscriptionUpdated?.()
+        }}
+        open={Boolean(paymentModal)}
+        plan={paymentModal?.plan}
+      />
     </div>
   )
 }

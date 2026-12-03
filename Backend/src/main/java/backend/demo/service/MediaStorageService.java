@@ -67,6 +67,12 @@ public class MediaStorageService {
         return saveMultipart(file, rel);
     }
 
+    public String storeThumbnail(String mediaId, MultipartFile file) {
+        String ext = validateUpload(file, ALLOWED_POSTER_EXTENSIONS, 15L * 1024 * 1024, "thumbnail");
+        Path rel = Paths.get(sanitizeSegment(mediaId), "thumbnail", "thumbnail_" + UUID.randomUUID().toString().substring(0, 8) + "." + ext);
+        return saveMultipart(file, rel);
+    }
+
     public String storeTrailer(String mediaId, MultipartFile file) {
         String ext = validateUpload(file, ALLOWED_VIDEO_EXTENSIONS, maxVideoSizeBytes, "trailer");
         Path rel = Paths.get(sanitizeSegment(mediaId), "trailer", "trailer_" + UUID.randomUUID().toString().substring(0, 8) + "." + ext);
@@ -81,6 +87,34 @@ public class MediaStorageService {
 
     public Path resolvePosterOutput(String mediaId, String filename) {
         return resolveSafe(sanitizeSegment(mediaId) + "/poster/" + sanitizeSegment(filename));
+    }
+
+    public Path resolveHeroPreviewOutput(String assetKey) {
+        return resolveSafe(sanitizeSegment(assetKey) + "/preview/hero_preview.mp4");
+    }
+
+    public Path resolveGuestPreviewOutput(String assetKey) {
+        return resolveSafe(sanitizeSegment(assetKey) + "/preview/guest_preview.mp4");
+    }
+
+    public boolean heroPreviewExists(String assetKey) {
+        if (assetKey == null || assetKey.isBlank()) return false;
+        try {
+            Path path = resolveHeroPreviewOutput(assetKey);
+            return Files.exists(path) && Files.isRegularFile(path) && Files.size(path) > 0;
+        } catch (Exception ex) {
+            return false;
+        }
+    }
+
+    public boolean guestPreviewExists(String assetKey) {
+        if (assetKey == null || assetKey.isBlank()) return false;
+        try {
+            Path path = resolveGuestPreviewOutput(assetKey);
+            return Files.exists(path) && Files.isRegularFile(path) && Files.size(path) > 0;
+        } catch (Exception ex) {
+            return false;
+        }
     }
 
     public String storeAudioSource(String mediaId, String languageCode, MultipartFile file) {

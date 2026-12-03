@@ -173,6 +173,16 @@ public class SeriesController {
                 SecurityUtils.requireUserId(), episodeId, request));
     }
 
+    @PutMapping("/episodes/{episodeId}/tracks")
+    public ResponseEntity<EpisodePlaybackStreamResponse> updateEpisodeTracks(
+            @PathVariable Long episodeId,
+            @RequestBody(required = false) UpdatePlaybackTracksRequest request) {
+        String profileId = request != null && request.profileId() != null ? request.profileId() : "Person";
+        activityService.updateEpisodeTracks(SecurityUtils.requireUserId(), episodeId, request);
+        return ResponseEntity.ok(catalogService.getEpisodePlaybackStream(
+                SecurityUtils.requireUserId(), episodeId, profileId));
+    }
+
     @GetMapping(value = "/episodes/{episodeId}/subtitles.vtt", produces = "text/vtt")
     public ResponseEntity<String> getEpisodeSubtitlesVtt(
             @PathVariable Long episodeId,
@@ -184,8 +194,8 @@ public class SeriesController {
     public ResponseEntity<Resource> streamEpisodeHlsAsset(
             @PathVariable Long episodeId,
             @PathVariable String assetPath) {
-        SecurityUtils.requireUserId();
-        Resource resource = activityService.loadHlsAsset("ep-" + episodeId, assetPath, SecurityUtils.isAdmin());
+        Long userId = SecurityUtils.requireUserId();
+        Resource resource = activityService.loadHlsAsset("ep-" + episodeId, assetPath, userId, SecurityUtils.isAdmin());
         return UserActivityController.buildHlsResponse(resource, assetPath);
     }
 }

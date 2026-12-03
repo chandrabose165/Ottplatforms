@@ -13,21 +13,6 @@ function AdminPage({ isAdmin, user, checkingSession, onAdminLogin, onLogout, onB
   const [password, setPassword] = useState('')
   const [loginError, setLoginError] = useState('')
   const [loginLoading, setLoginLoading] = useState(false)
-  const [copyStatus, setCopyStatus] = useState('')
-
-  async function copyDemoCredential(label, value) {
-    if (!navigator.clipboard?.writeText) {
-      setCopyStatus('Clipboard access is unavailable in this browser.')
-      return
-    }
-
-    try {
-      await navigator.clipboard.writeText(value)
-      setCopyStatus(`${label} copied.`)
-    } catch (error) {
-      setCopyStatus(`Could not copy ${label.toLowerCase()}: ${error?.message || 'clipboard access denied.'}`)
-    }
-  }
 
   async function handleLogin(event) {
     event.preventDefault()
@@ -100,6 +85,20 @@ function AdminPage({ isAdmin, user, checkingSession, onAdminLogin, onLogout, onB
             className="mt-8 space-y-4 rounded-2xl border border-white/[0.08] bg-midnight-900 p-6"
             onSubmit={handleLogin}
           >
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-xs font-semibold text-slate-400">Login details</span>
+              <button
+                className="rounded-lg border border-white/10 px-3 py-2 text-[10px] font-semibold text-slate-300 transition hover:border-white/25 hover:text-white"
+                onClick={() => {
+                  setEmail(demoCredentials.email)
+                  setPassword(demoCredentials.password)
+                  setLoginError('')
+                }}
+                type="button"
+              >
+                Autofill sample values
+              </button>
+            </div>
             <label className="grid gap-2 text-xs font-semibold text-slate-400">
               Email address
               <input
@@ -135,41 +134,6 @@ function AdminPage({ isAdmin, user, checkingSession, onAdminLogin, onLogout, onB
               {loginLoading ? 'Signing in...' : 'Sign in to admin'}
             </button>
           </form>
-          <section className="mt-4 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5">
-            <h2 className="text-sm font-bold text-white">Demo credentials</h2>
-            <p className="mt-1 text-[11px] text-slate-400">
-              Sample values only; these are not valid sign-in credentials.
-            </p>
-            <div className="mt-4 space-y-3">
-              {[
-                ['Email', demoCredentials.email],
-                ['Password', demoCredentials.password],
-              ].map(([label, value]) => (
-                <div className="flex items-center gap-3" key={label}>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[10px] font-semibold text-slate-500">{label}</p>
-                    <p className="mt-1 break-all font-mono text-xs text-slate-200">{value}</p>
-                  </div>
-                  <button
-                    aria-label={`Copy demo ${label.toLowerCase()}`}
-                    className="rounded-lg border border-white/10 px-3 py-2 text-[10px] font-semibold text-slate-300 transition hover:border-white/25 hover:text-white"
-                    onClick={() => copyDemoCredential(label, value)}
-                    type="button"
-                  >
-                    Copy
-                  </button>
-                </div>
-              ))}
-            </div>
-            {copyStatus && (
-              <p
-                className="mt-3 text-[10px] text-slate-400"
-                role={copyStatus.startsWith('Could not') || copyStatus.startsWith('Clipboard') ? 'alert' : 'status'}
-              >
-                {copyStatus}
-              </p>
-            )}
-          </section>
         </main>
       )}
     </div>

@@ -59,6 +59,7 @@ public class FfmpegMediaService {
     );
 
     private static final List<QualityRung> QUALITY_LADDER = List.of(
+            new QualityRung("240p", "240p", 426, 240, 450),
             new QualityRung("360p", "360p", 640, 360, 800),
             new QualityRung("480p", "480p", 854, 480, 1400),
             new QualityRung("720p", "720p HD", 1280, 720, 2800),
@@ -365,6 +366,97 @@ public class FfmpegMediaService {
                 throw ex;
             }
         }
+    }
+
+    public void extractHeroPreviewClip(Path sourceVideo, Path outputMp4, int durationSeconds) {
+        try {
+            Files.createDirectories(outputMp4.getParent());
+        } catch (IOException ex) {
+            throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "Unable to create preview directory");
+        }
+        Path tempOut = outputMp4.resolveSibling("hero_preview.tmp.mp4");
+        int seekSec = durationSeconds >= 25 ? Math.min(durationSeconds / 5, 12) : 0;
+        int clipSeconds = durationSeconds > 0 ? Math.min(15, Math.max(4, durationSeconds - seekSec)) : 15;
+        try {
+            runHeroPreviewFfmpeg(sourceVideo, tempOut, seekSec, clipSeconds);
+        } catch (RuntimeException ex) {
+            if (seekSec > 0) {
+                runHeroPreviewFfmpeg(sourceVideo, tempOut, 0, Math.min(15, Math.max(4, durationSeconds)));
+            } else {
+                throw ex;
+            }
+        }
+        try {
+            Files.move(tempOut, outputMp4, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException ex) {
+            try {
+                Files.move(tempOut, outputMp4, StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException moveEx) {
+                throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to finalize preview clip");
+            }
+        }
+    }
+
+    public void extractGuestPreviewClip(Path sourceVideo, Path outputMp4, int durationSeconds) {
+        try {
+            Files.createDirectories(outputMp4.getParent());
+        } catch (IOException ex) {
+            throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "Unable to create preview directory");
+        }
+        Path tempOut = outputMp4.resolveSibling("guest_preview.tmp.mp4");
+        int clipSeconds = durationSeconds > 0 ? Math.min(60, durationSeconds) : 60;
+        List<String> cmd = new ArrayList<>();
+        cmd.add(ffmpegExecutable);
+        cmd.addAll(List.of(
+                "-y",
+                "-i", sourceVideo.toAbsolutePath().toString(),
+                "-t", String.valueOf(clipSeconds),
+                "-map", "0:v:0",
+                "-map", "0:a:0?",
+                "-vf", "scale='min(1280,iw)':-2,scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                "-c:v", "libx264",
+                "-preset", ffmpegPreset,
+                "-crf", "24",
+                "-pix_fmt", "yuv420p",
+                "-c:a", "aac",
+                "-b:a", "128k",
+                "-ac", "2",
+                "-movflags", "+faststart",
+                tempOut.toAbsolutePath().toString()
+        ));
+        runCommand(cmd, 180);
+        try {
+            Files.move(tempOut, outputMp4, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException ex) {
+            try {
+                Files.move(tempOut, outputMp4, StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException moveEx) {
+                throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to finalize guest preview clip");
+            }
+        }
+    }
+
+    private void runHeroPreviewFfmpeg(Path sourceVideo, Path outputMp4, int seekSec, int clipSeconds) {
+        List<String> cmd = new ArrayList<>();
+        cmd.add(ffmpegExecutable);
+        cmd.add("-y");
+        if (seekSec > 0) {
+            cmd.add("-ss");
+            cmd.add(String.valueOf(seekSec));
+        }
+        cmd.addAll(List.of(
+                "-i", sourceVideo.toAbsolutePath().toString(),
+                "-t", String.valueOf(clipSeconds),
+                "-an",
+                "-vf", "scale='min(1280,iw)':-2,scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                "-c:v", "libx264",
+                "-preset", ffmpegPreset,
+                "-crf", "24",
+                "-pix_fmt", "yuv420p",
+                "-movflags", "+faststart",
+                outputMp4.toAbsolutePath().toString()
+        ));
+        runCommand(cmd, 120);
     }
 
     public String convertAndValidateSubtitleToVtt(String rawContent, String format) {

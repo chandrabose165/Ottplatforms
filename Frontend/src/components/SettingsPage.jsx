@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { cineflickApi, getAuthToken } from '../api/cineflickApi.js'
-import SubscriptionPlans from './SubscriptionPlans.jsx'
+import SubscriptionManagementView from './SubscriptionManagementView.jsx'
 
 const initialPreferences = {
   autoplay: true,
@@ -151,7 +151,7 @@ function SettingsPage({
                 aria-checked={item.id === 'autoplayNextEpisode' ? autoplayNextEpisode : preferences[item.id]}
                 aria-label={item.title}
                 className={`relative h-6 w-11 shrink-0 rounded-full transition ${
-                  preferences[item.id] ? 'bg-blue-500' : 'bg-slate-700'
+                  (item.id === 'autoplayNextEpisode' ? autoplayNextEpisode : preferences[item.id]) ? 'bg-blue-500' : 'bg-slate-700'
                 }`}
                 onClick={() => item.id === 'autoplayNextEpisode'
                   ? onAutoplayNextEpisodeChange?.(!autoplayNextEpisode)
@@ -161,7 +161,7 @@ function SettingsPage({
               >
                 <span
                   className={`absolute top-1 h-4 w-4 rounded-full bg-white transition-all ${
-                    preferences[item.id] ? 'left-6' : 'left-1'
+                    (item.id === 'autoplayNextEpisode' ? autoplayNextEpisode : preferences[item.id]) ? 'left-6' : 'left-1'
                   }`}
                 />
               </button>
@@ -169,21 +169,14 @@ function SettingsPage({
           ))}
         </div>
       </section>
-      {!isActiveSub && showPlans && (
-        <div className="lg:col-span-2">
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-sm font-bold text-white">Choose a subscription</h2>
-            <button
-              className="rounded-lg border border-white/10 px-3 py-2 text-[11px] font-semibold text-slate-300 transition hover:border-white/25 hover:text-white"
-              onClick={() => setShowPlans(false)}
-              type="button"
-            >
-              Close
-            </button>
-          </div>
-          <SubscriptionPlans plans={plans} activeSubscription={subscription} onSubscribe={onSubscribe} />
-        </div>
-      )}
+      <div className="lg:col-span-2">
+        <SubscriptionManagementView
+          onSubscriptionUpdated={onSubscribe}
+          plans={plans}
+          subscription={subscription}
+        />
+      </div>
+      {showPlans && null}
     </div>
   )
 }

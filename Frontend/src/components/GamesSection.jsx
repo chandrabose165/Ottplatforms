@@ -46,7 +46,7 @@ function GamesSection({ search }) {
   })
 
   return (
-    <section>
+    <section className="mx-auto w-full max-w-[1440px]">
       <div className="mb-7">
         <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.22em] text-blue-400">
           Cineflick Play

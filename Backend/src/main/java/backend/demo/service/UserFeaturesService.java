@@ -38,7 +38,7 @@ public class UserFeaturesService {
             "Help Centre",
             "Quick answers for playback, downloads, billing, and profile management.",
             List.of(
-                "Use the Profile Switcher to switch between Personal, Family, Kids, or custom profiles.",
+                "Use the Profile Switcher to switch between Personal, Kids, or custom profiles.",
                 "Enable Parental Controls from your avatar menu to set a PIN and restrict mature titles.",
                 "Contact support anytime through the Help & Support form."
             )),
@@ -61,7 +61,7 @@ public class UserFeaturesService {
         new FaqItemResponse("faq-3", "Can I download movies to watch offline?",
             "Yes. Open any title modal and click the Download button, then manage saved titles from Downloads in your profile menu."),
         new FaqItemResponse("faq-4", "How many profiles can I create?",
-            "Every account comes with Personal, Family, and Kids profiles plus unlimited custom avatar profiles.")
+            "Every account comes with Personal and Kids profiles plus unlimited custom avatar profiles.")
     );
 
     private final UserNotificationRepository notificationRepo;
@@ -71,6 +71,7 @@ public class UserFeaturesService {
     private final SupportTicketRepository ticketRepo;
     private final MediaItemRepository mediaRepo;
     private final UserAccountRepository userRepo;
+    private final PaymentService paymentService;
 
     public UserFeaturesService(
             UserNotificationRepository notificationRepo,
@@ -79,7 +80,8 @@ public class UserFeaturesService {
             ParentalControlRepository parentalRepo,
             SupportTicketRepository ticketRepo,
             MediaItemRepository mediaRepo,
-            UserAccountRepository userRepo) {
+            UserAccountRepository userRepo,
+            PaymentService paymentService) {
         this.notificationRepo = notificationRepo;
         this.watchRepo = watchRepo;
         this.downloadRepo = downloadRepo;
@@ -87,6 +89,7 @@ public class UserFeaturesService {
         this.ticketRepo = ticketRepo;
         this.mediaRepo = mediaRepo;
         this.userRepo = userRepo;
+        this.paymentService = paymentService;
     }
 
     public NotificationsSummaryResponse getNotifications(Long userId) {
@@ -120,7 +123,7 @@ public class UserFeaturesService {
         return watchRepo.findByUserIdAndProfileIdOrderByWatchCountDesc(userId, resolvedProfile).stream()
                 .sorted(Comparator.comparing(ProfileWatchRecord::getLastWatchedAt).reversed())
                 .map(rec -> mediaRepo.findById(rec.getMediaId())
-                        .filter(MediaItem::isPublished)
+                        .filter(MediaItem::isAvailableToUsers)
                         .map(media -> new WatchHistoryItemResponse(
                                 DtoMapper.toMediaResponse(media, rec.getProgress(), false),
                                 rec.getWatchCount(),
@@ -162,8 +165,14 @@ public class UserFeaturesService {
     @Transactional
     public DownloadItemResponse addDownload(Long userId, String mediaId, DownloadRequest request) {
         MediaItem media = mediaRepo.findById(mediaId)
-                .filter(MediaItem::isPublished)
+                .filter(MediaItem::isAvailableToUsers)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Media title not found"));
+        boolean isAdmin = userRepo.findById(userId)
+                .map(u -> "ADMIN".equalsIgnoreCase(u.getRole()))
+                .orElse(false);
+        if (!paymentService.hasMediaAccess(userId, media, isAdmin)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "Active subscription or purchase required to download this premium title");
+        }
 
         String quality = (request != null && request.quality() != null && !request.quality().isBlank())
                 ? request.quality().trim()

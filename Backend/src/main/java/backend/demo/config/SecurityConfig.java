@@ -1,5 +1,6 @@
 package backend.demo.config;
 
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletResponse;
 import java.util.Arrays;
 import java.util.List;
@@ -59,8 +60,12 @@ public class SecurityConfig {
                 })
             )
             .authorizeHttpRequests(auth -> auth
+                .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                 .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                 .requestMatchers(
+                    "/error",
+                    "/favicon.ico",
+                    "/favicon.svg",
                     "/api/health",
                     "/api/auth/login",
                     "/api/auth/register",
@@ -76,6 +81,9 @@ public class SecurityConfig {
                     "/api/support/pages/**",
                     "/api/support/faq",
                     "/api/support/contact",
+                    "/api/payments/config",
+                    "/api/payments/entitlements/**",
+                    "/api/webhooks/razorpay",
                     "/h2-console/**"
                 ).permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/games/history").authenticated()

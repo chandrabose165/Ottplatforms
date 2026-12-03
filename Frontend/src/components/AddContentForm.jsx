@@ -58,6 +58,9 @@ function createInitialForm() {
     certification: '',
     certificateFile: null,
     ageRestriction: 'No',
+    kidsFriendly: false,
+    contentCategory: '',
+    targetAgeGroup: '',
     cast: [],
     crew: [],
     type: 'Movie',
@@ -81,12 +84,15 @@ function createInitialForm() {
     artwork: {
       poster: null,
       posterUrl: '',
+      posterCleared: false,
       backdrop: null,
       backdropUrl: '',
+      backdropCleared: false,
       logo: null,
       logoUrl: '',
       thumbnail: null,
       thumbnailUrl: '',
+      thumbnailCleared: false,
       socialImage: null,
       socialImageUrl: '',
     },
@@ -107,7 +113,7 @@ function createInitialForm() {
       subscriptionRequired: true,
     },
     publishing: {
-      status: 'Draft',
+      status: 'Published',
       featured: false,
       trending: false,
       recentlyAdded: false,
@@ -116,6 +122,7 @@ function createInitialForm() {
       homepage: true,
       searchVisible: true,
       publishAt: '',
+      availableUntil: '',
       priority: '0',
       slug: '',
       seoTitle: '',
@@ -135,8 +142,26 @@ function getRuntimeMinutes(duration) {
   return totalMinutes > 0 ? String(totalMinutes) : ''
 }
 
-function createFormFromContent(content) {
-  if (!content) return createInitialForm()
+function toLocalDateTimeInputValue(value) {
+  if (!value) return ''
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return value
+  const d = new Date(value)
+  if (Number.isNaN(d.getTime())) return ''
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+function createFormFromContent(content, defaultKidsFriendly = false) {
+  if (!content) {
+    const initial = createInitialForm()
+    if (defaultKidsFriendly) {
+      initial.kidsFriendly = true
+      initial.contentCategory = 'Cartoons'
+      initial.targetAgeGroup = '5-8'
+      initial.certification = 'U'
+    }
+    return initial
+  }
 
   const defaults = createInitialForm()
   const source = content.formData || content
@@ -154,20 +179,27 @@ function createFormFromContent(content) {
     title: source.title || content.title || '',
     originalTitle: source.originalTitle || content.originalTitle || '',
     description: source.description || content.description || '',
-    releaseDate: source.releaseDate || content.releaseDate || '',
+    releaseDate: source.releaseDate || content.releaseDate || (content.year ? `${content.year}-01-01` : ''),
     country: source.country || content.country || '',
     originalLanguages: Array.isArray(source.originalLanguages)
       ? [...source.originalLanguages]
-      : Array.isArray(content.languages) ? [...content.languages] : [],
+      : Array.isArray(content.languages) && content.languages.length
+        ? [...content.languages]
+        : (content.originalLanguage ? [content.originalLanguage] : []),
     dubbingLanguages: Array.isArray(source.dubbingLanguages) ? [...source.dubbingLanguages] : [],
     genres: Array.isArray(source.genres)
       ? [...source.genres]
       : Array.isArray(content.genres) ? [...content.genres] : content.genre ? [content.genre] : [],
-    certification: source.certification || content.certification || '',
+    certification: source.certification || content.certification || content.ageRating || '',
     certificateFile: source.certificateFile || null,
     ageRestriction: source.ageRestriction || defaults.ageRestriction,
+    kidsFriendly: Boolean(source.kidsFriendly ?? content.kidsFriendly ?? defaultKidsFriendly),
+    contentCategory: source.contentCategory || content.contentCategory || '',
+    targetAgeGroup: source.targetAgeGroup || content.targetAgeGroup || '',
     subgenre: source.subgenre || '',
-    tags: source.tags || '',
+    tags: Array.isArray(source.tags)
+      ? source.tags.join(', ')
+      : Array.isArray(content.tags) ? content.tags.join(', ') : (source.tags || content.tags || ''),
     cast: Array.isArray(source.cast) ? source.cast.map((person) => ({ ...person })) : [],
     crew: Array.isArray(source.crew) ? source.crew.map((person) => ({ ...person })) : [],
     type,
@@ -175,12 +207,15 @@ function createFormFromContent(content) {
       ...defaults.movie,
       ...source.movie,
       runtime: source.movie?.runtime || (type === 'Movie' ? getRuntimeMinutes(content.duration) : ''),
+      imdbId: source.movie?.imdbId || (type === 'Movie' ? content.imdb || '' : ''),
       rating: source.movie?.rating || (type === 'Movie' ? content.rating || '' : ''),
+      trailerUrl: source.movie?.trailerUrl || (type === 'Movie' ? content.trailerUrl || '' : ''),
     },
     series: {
       ...defaults.series,
       ...source.series,
       status: source.series?.status || content.seriesStatus || defaults.series.status,
+      imdbId: source.series?.imdbId || (type === 'Web Series' ? content.imdb || '' : ''),
       rating: source.series?.rating || (type === 'Web Series' ? content.rating || '' : ''),
       seasons: seasons.map((season, seasonIndex) => {
         const poster = season.poster
@@ -232,13 +267,13 @@ function createFormFromContent(content) {
         || (typeof source.artwork?.poster === 'string' ? source.artwork.poster : content.image || ''),
       backdrop: typeof source.artwork?.backdrop === 'string' ? null : source.artwork?.backdrop || null,
       backdropUrl: source.artwork?.backdropUrl
-        || (typeof source.artwork?.backdrop === 'string' ? source.artwork.backdrop : ''),
+        || (typeof source.artwork?.backdrop === 'string' ? source.artwork.backdrop : content.backdropUrl || ''),
       logo: typeof source.artwork?.logo === 'string' ? null : source.artwork?.logo || null,
       logoUrl: source.artwork?.logoUrl
         || (typeof source.artwork?.logo === 'string' ? source.artwork.logo : ''),
       thumbnail: typeof source.artwork?.thumbnail === 'string' ? null : source.artwork?.thumbnail || null,
       thumbnailUrl: source.artwork?.thumbnailUrl
-        || (typeof source.artwork?.thumbnail === 'string' ? source.artwork.thumbnail : ''),
+        || (typeof source.artwork?.thumbnail === 'string' ? source.artwork.thumbnail : content.thumbnailUrl || ''),
       socialImage: typeof source.artwork?.socialImage === 'string' ? null : source.artwork?.socialImage || null,
       socialImageUrl: source.artwork?.socialImageUrl
         || (typeof source.artwork?.socialImage === 'string' ? source.artwork.socialImage : ''),
@@ -247,15 +282,37 @@ function createFormFromContent(content) {
       ...defaults.rights,
       ...(source.rights || {}),
     },
-    access: {
-      ...defaults.access,
-      ...(source.access || {}),
-    },
-    publishing: {
-      ...defaults.publishing,
-      ...source.publishing,
-      status: source.publishing?.status || content.status || (content.published ? 'Published' : 'Draft'),
-    },
+    access: (() => {
+      const resolvedType = source.access?.type
+        || (String(content.accessTier || '').toUpperCase() === 'FREE' ? 'Free' : 'Premium')
+      const isFree = resolvedType === 'Free'
+      return {
+        ...defaults.access,
+        ...(source.access || {}),
+        type: resolvedType,
+        loginRequired: source.access?.loginRequired ?? !isFree,
+        subscriptionRequired: source.access?.subscriptionRequired ?? !isFree,
+      }
+    })(),
+    publishing: (() => {
+      const mappedPublishAt = toLocalDateTimeInputValue(source.publishing?.publishAt || content.publishAt)
+      const mappedAvailableUntil = toLocalDateTimeInputValue(source.publishing?.availableUntil || content.availableUntil)
+      const isFutureScheduled = Boolean(
+        content.published
+        && content.publishAt
+        && !Number.isNaN(new Date(content.publishAt).getTime())
+        && new Date(content.publishAt) > new Date(),
+      )
+      return {
+        ...defaults.publishing,
+        ...source.publishing,
+        featured: Boolean(source.publishing?.featured ?? content.featured),
+        publishAt: mappedPublishAt,
+        availableUntil: mappedAvailableUntil,
+        status: source.publishing?.status
+          || (isFutureScheduled ? 'Scheduled' : (content.status || (content.published ? 'Published' : 'Draft'))),
+      }
+    })(),
   }
 }
 
@@ -1233,11 +1290,14 @@ function SeasonEditor({
 function AddContentForm({
   mode = 'create',
   initialContent = null,
+  defaultKidsFriendly = false,
+  saving = false,
+  formError = '',
   onCancel,
   onSave,
   onDirtyChange,
 }) {
-  const [form, setForm] = useState(() => createFormFromContent(initialContent))
+  const [form, setForm] = useState(() => createFormFromContent(initialContent, defaultKidsFriendly))
   const [initialForm] = useState(form)
   const [activeStep, setActiveStep] = useState(0)
   const [errors, setErrors] = useState({})
@@ -1303,6 +1363,7 @@ function AddContentForm({
       artwork: {
         ...current.artwork,
         [field]: value,
+        [`${field}Cleared`]: false,
         ...(value ? { [`${field}Url`]: '' } : {}),
       },
     }))
@@ -1311,7 +1372,7 @@ function AddContentForm({
   function clearArtwork(field) {
     setForm((current) => ({
       ...current,
-      artwork: { ...current.artwork, [field]: null, [`${field}Url`]: '' },
+      artwork: { ...current.artwork, [field]: null, [`${field}Url`]: '', [`${field}Cleared`]: true },
     }))
   }
 
@@ -1329,10 +1390,16 @@ function AddContentForm({
     }))
   }
 
-  function updateAccess(field, value) {
+  function setAccessMode(nextType) {
+    const isFree = nextType === 'Free'
     setForm((current) => ({
       ...current,
-      access: { ...current.access, [field]: value },
+      access: {
+        ...current.access,
+        type: nextType,
+        loginRequired: !isFree,
+        subscriptionRequired: !isFree,
+      },
     }))
   }
 
@@ -1483,8 +1550,11 @@ function AddContentForm({
     }
 
     if (stepIndex === 1 && form.type === 'Movie') {
-      if (!Number.isFinite(Number(form.movie.runtime)) || Number(form.movie.runtime) <= 0) {
-        nextErrors.movieRuntime = 'Enter a runtime greater than 0.'
+      const runtimeStr = String(form.movie.runtime ?? '').trim()
+      if (mode === 'create' || runtimeStr !== '') {
+        if (!Number.isFinite(Number(runtimeStr)) || Number(runtimeStr) <= 0) {
+          nextErrors.movieRuntime = 'Enter a runtime greater than 0.'
+        }
       }
     }
 
@@ -1494,8 +1564,11 @@ function AddContentForm({
         season.episodes.forEach((episode) => {
           const episodeError = {}
           if (!episode.title.trim()) episodeError.title = 'Episode title is required.'
-          if (!Number.isFinite(Number(episode.runtime)) || Number(episode.runtime) <= 0) {
-            episodeError.runtime = 'Enter a runtime greater than 0.'
+          const epRuntimeStr = String(episode.runtime ?? '').trim()
+          if (mode === 'create' || epRuntimeStr !== '') {
+            if (!Number.isFinite(Number(epRuntimeStr)) || Number(epRuntimeStr) <= 0) {
+              episodeError.runtime = 'Enter a runtime greater than 0.'
+            }
           }
           if (Object.keys(episodeError).length > 0) {
             nextErrors.episodes[episode.id] = episodeError
@@ -1573,31 +1646,34 @@ function AddContentForm({
         <p className="mt-2 text-[10px] text-slate-500">Content ID: {form.contentId}</p>
         <ol aria-label="Form steps" className="mt-5 grid grid-cols-2 gap-2 lg:grid-cols-5">
           {steps.map((step, index) => (
-            <li
-              aria-current={activeStep === index ? 'step' : undefined}
-              className={`flex items-center gap-2 rounded-xl border px-2.5 py-2 ${
-                activeStep === index
-                  ? 'border-red-500/40 bg-red-500/10'
-                  : index < activeStep
-                    ? 'border-green-500/20 bg-green-500/[0.04]'
-                    : 'border-white/[0.07] bg-black/10'
-              }`}
-              key={step}
-            >
-              <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full text-[9px] font-bold ${
-                index < activeStep
-                  ? 'bg-green-500/20 text-green-300'
-                  : activeStep === index
-                    ? 'bg-red-500 text-white'
-                    : 'bg-white/[0.08] text-slate-500'
-              }`}>
-                {index < activeStep ? '✓' : index + 1}
-              </span>
-              <span className={`text-[9px] font-semibold sm:text-[10px] ${
-                activeStep === index ? 'text-white' : 'text-slate-500'
-              }`}>
-                {step}
-              </span>
+            <li key={step}>
+              <button
+                aria-current={activeStep === index ? 'step' : undefined}
+                className={`flex w-full items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition ${
+                  activeStep === index
+                    ? 'border-red-500/40 bg-red-500/10'
+                    : index < activeStep
+                      ? 'border-green-500/20 bg-green-500/[0.04] hover:border-white/20'
+                      : 'border-white/[0.07] bg-black/10 hover:border-white/20'
+                }`}
+                onClick={() => setActiveStep(index)}
+                type="button"
+              >
+                <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full text-[9px] font-bold ${
+                  index < activeStep
+                    ? 'bg-green-500/20 text-green-300'
+                    : activeStep === index
+                      ? 'bg-red-500 text-white'
+                      : 'bg-white/[0.08] text-slate-500'
+                }`}>
+                  {index < activeStep ? '✓' : index + 1}
+                </span>
+                <span className={`text-[9px] font-semibold sm:text-[10px] ${
+                  activeStep === index ? 'text-white' : 'text-slate-500'
+                }`}>
+                  {step}
+                </span>
+              </button>
             </li>
           ))}
         </ol>
@@ -1615,7 +1691,7 @@ function AddContentForm({
                 <input
                   autoFocus
                   className={inputClass}
-                  maxLength={150}
+                  maxLength={100}
                   onChange={(event) => updateForm('title', event.target.value)}
                   placeholder="Enter content title"
                   value={form.title}
@@ -1714,6 +1790,46 @@ function AddContentForm({
                   <option>Yes</option>
                 </select>
               </Field>
+              <div className="sm:col-span-2 grid gap-3 rounded-xl border border-white/[0.07] bg-black/10 p-3 sm:grid-cols-3">
+                <label className="flex cursor-pointer items-center gap-2.5 text-xs font-semibold text-slate-200">
+                  <input
+                    checked={Boolean(form.kidsFriendly)}
+                    className="h-4 w-4 accent-red-500"
+                    onChange={(event) => {
+                      const checked = event.target.checked
+                      updateForm('kidsFriendly', checked)
+                      if (checked && !form.contentCategory) updateForm('contentCategory', 'Cartoons')
+                      if (checked && !form.targetAgeGroup) updateForm('targetAgeGroup', '5-8')
+                    }}
+                    type="checkbox"
+                  />
+                  Include in Kids Zone
+                </label>
+                {form.kidsFriendly && (
+                  <>
+                    <select
+                      aria-label="Kids Category"
+                      className={inputClass}
+                      onChange={(event) => updateForm('contentCategory', event.target.value)}
+                      value={form.contentCategory || 'Cartoons'}
+                    >
+                      {['Cartoons', 'Educational', 'Movie', 'Series'].map((cat) => (
+                        <option key={cat} value={cat}>{cat}</option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Target Age Group"
+                      className={inputClass}
+                      onChange={(event) => updateForm('targetAgeGroup', event.target.value)}
+                      value={form.targetAgeGroup || '5-8'}
+                    >
+                      {['0-4', '5-8', '9-12'].map((age) => (
+                        <option key={age} value={age}>Ages {age}</option>
+                      ))}
+                    </select>
+                  </>
+                )}
+              </div>
               <div className="sm:col-span-2">
                 <Field label="Tags / keywords">
                   <input
@@ -2071,13 +2187,28 @@ function AddContentForm({
                   ))}
                 </select>
               </Field>
-              <Field label="Publish date and time">
+              <Field
+                hint="Optional. If set to a future date and time, everyone only sees this title once that time arrives."
+                label="Publish date and time"
+              >
                 <input
                   className={inputClass}
-                  disabled={form.publishing.status !== 'Scheduled'}
+                  disabled={form.publishing.status === 'Draft' || form.publishing.status === 'Archived'}
                   onChange={(event) => updatePublishing('publishAt', event.target.value)}
                   type="datetime-local"
                   value={form.publishing.publishAt}
+                />
+              </Field>
+              <Field
+                hint="Optional. Once this date and time is reached, the video is hidden from every user."
+                label="Availability ending"
+              >
+                <input
+                  className={inputClass}
+                  disabled={form.publishing.status === 'Draft' || form.publishing.status === 'Archived'}
+                  onChange={(event) => updatePublishing('availableUntil', event.target.value)}
+                  type="datetime-local"
+                  value={form.publishing.availableUntil}
                 />
               </Field>
               <Field label="Display priority" hint="Higher values can be used for earlier placement.">
@@ -2089,6 +2220,66 @@ function AddContentForm({
                   value={form.publishing.priority}
                 />
               </Field>
+            </div>
+
+            <div className="rounded-xl border border-white/[0.07] bg-black/10 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-bold text-white">Free or Paid</p>
+                  <p className="mt-0.5 text-[10px] text-slate-400">
+                    Choose Subscription so only subscribed users can watch, or Unsubscription to give free access to every user.
+                  </p>
+                </div>
+                <span
+                  className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                    form.access.type === 'Free'
+                      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                      : 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                  }`}
+                >
+                  {form.access.type === 'Free' ? 'Free · Unsubscription' : 'Paid · Subscription'}
+                </span>
+              </div>
+
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <Field label="Free or Paid">
+                  <select
+                    aria-label="Free or Paid"
+                    className={inputClass}
+                    onChange={(event) => {
+                      if (event.target.value === 'Free') {
+                        setAccessMode('Free')
+                      } else {
+                        setAccessMode(form.access.type === 'Free' ? 'Premium' : form.access.type)
+                      }
+                    }}
+                    value={form.access.type === 'Free' ? 'Free' : 'Paid'}
+                  >
+                    <option value="Paid">Paid</option>
+                    <option value="Free">Free</option>
+                  </select>
+                </Field>
+                <Field
+                  hint={
+                    form.access.type === 'Free'
+                      ? 'Unsubscription selected: every user can watch freely without a subscription.'
+                      : 'Subscription selected: only users with an active subscription can watch.'
+                  }
+                  label="Subscription / Unsubscription"
+                >
+                  <select
+                    aria-label="Subscription or Unsubscription"
+                    className={inputClass}
+                    onChange={(event) => {
+                      setAccessMode(event.target.value === 'Unsubscription' ? 'Free' : (form.access.type === 'Free' ? 'Premium' : form.access.type))
+                    }}
+                    value={form.access.type === 'Free' ? 'Unsubscription' : 'Subscription'}
+                  >
+                    <option value="Subscription">Subscription (Paid — Subscribers only)</option>
+                    <option value="Unsubscription">Unsubscription (Free — Free access for every user)</option>
+                  </select>
+                </Field>
+              </div>
             </div>
 
             <div className="grid gap-2 sm:grid-cols-2">
@@ -2178,82 +2369,6 @@ function AddContentForm({
             </section>
 
             <section className="rounded-xl border border-white/[0.07] bg-black/10 p-4">
-              <SectionHeading title="Access & availability" />
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Field label="Access type">
-                  <select
-                    className={inputClass}
-                    onChange={(event) => updateAccess('type', event.target.value)}
-                    value={form.access.type}
-                  >
-                    {['Free', 'Premium', 'Rental', 'Purchase'].map((type) => (
-                      <option key={type}>{type}</option>
-                    ))}
-                  </select>
-                </Field>
-                <Field label="Required subscription plan">
-                  <select
-                    className={inputClass}
-                    onChange={(event) => updateAccess('subscriptionPlan', event.target.value)}
-                    value={form.access.subscriptionPlan}
-                  >
-                    {['Mobile', 'Standard', 'Premium', 'Family'].map((plan) => (
-                      <option key={plan}>{plan}</option>
-                    ))}
-                  </select>
-                </Field>
-                <Field label="Availability start">
-                  <input
-                    className={inputClass}
-                    onChange={(event) => updateAccess('availabilityStart', event.target.value)}
-                    type="date"
-                    value={form.access.availabilityStart}
-                  />
-                </Field>
-                <Field label="Availability end">
-                  <input
-                    className={inputClass}
-                    onChange={(event) => updateAccess('availabilityEnd', event.target.value)}
-                    type="date"
-                    value={form.access.availabilityEnd}
-                  />
-                </Field>
-                <div className="sm:col-span-2">
-                  <Field label="Restricted countries">
-                    <input
-                      className={inputClass}
-                      onChange={(event) => updateAccess('countriesRestricted', event.target.value)}
-                      placeholder="Comma-separated country names"
-                      value={form.access.countriesRestricted}
-                    />
-                  </Field>
-                </div>
-              </div>
-              <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                {[
-                  ['loginRequired', 'Login required', 'Require users to sign in before playback.'],
-                  ['subscriptionRequired', 'Subscription required', 'Require an active subscription for playback.'],
-                ].map(([key, label, description]) => (
-                  <label
-                    className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-white/[0.07] bg-black/10 p-3"
-                    key={key}
-                  >
-                    <span>
-                      <span className="block text-[11px] font-semibold text-slate-200">{label}</span>
-                      <span className="mt-1 block text-[9px] text-slate-500">{description}</span>
-                    </span>
-                    <input
-                      checked={form.access[key]}
-                      className="h-4 w-4 accent-red-500"
-                      onChange={(event) => updateAccess(key, event.target.checked)}
-                      type="checkbox"
-                    />
-                  </label>
-                ))}
-              </div>
-            </section>
-
-            <section className="rounded-xl border border-white/[0.07] bg-black/10 p-4">
               <SectionHeading title="SEO metadata" />
               <div className="grid gap-3 sm:grid-cols-2">
                 <Field label="URL slug">
@@ -2298,6 +2413,12 @@ function AddContentForm({
         )}
       </div>
 
+      {formError && (
+        <div className="mx-4 mb-3 rounded-xl border border-red-500/25 bg-red-500/10 px-4 py-3 text-xs text-red-200 sm:mx-5" role="alert">
+          {formError}
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] bg-black/10 px-4 py-3 sm:px-5">
         <p className="text-[9px] text-slate-600">
           Step {activeStep + 1} of {steps.length}
@@ -2316,12 +2437,19 @@ function AddContentForm({
             </button>
           )}
           {activeStep < steps.length - 1 ? (
-            <button className={primaryButtonClass} onClick={goNext} type="button">
-              Next
-            </button>
+            <>
+              <button className={secondaryButtonClass} onClick={goNext} type="button">
+                Next
+              </button>
+              {(mode === 'edit' || activeStep === 3) && (
+                <button className={primaryButtonClass} disabled={saving} type="submit">
+                  {saving ? 'Saving...' : (mode === 'edit' ? 'Update Content' : 'Add Content')}
+                </button>
+              )}
+            </>
           ) : (
-            <button className={primaryButtonClass} type="submit">
-              {mode === 'edit' ? 'Update Content' : 'Add Content'}
+            <button className={primaryButtonClass} disabled={saving} type="submit">
+              {saving ? 'Saving...' : (mode === 'edit' ? 'Update Content' : 'Add Content')}
             </button>
           )}
         </div>

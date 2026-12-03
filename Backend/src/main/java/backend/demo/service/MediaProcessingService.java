@@ -22,14 +22,20 @@ import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 @Service
 public class MediaProcessingService {
+
+    private static final Logger log = LoggerFactory.getLogger(MediaProcessingService.class);
 
     @FunctionalInterface
     private interface StatusUpdater {
@@ -152,6 +158,42 @@ public class MediaProcessingService {
     }
 
     @Async("mediaExecutor")
+    public void ensureHeroPreviewAsync(String assetKey, String sourceRelPath, int durationSeconds) {
+        if (assetKey == null || assetKey.isBlank() || sourceRelPath == null || sourceRelPath.isBlank()) {
+            return;
+        }
+        if (storageService.heroPreviewExists(assetKey)) {
+            return;
+        }
+        ReentrantLock lock = assetLocks.computeIfAbsent(assetKey, k -> new ReentrantLock());
+        if (!lock.tryLock()) {
+            return;
+        }
+        try {
+            if (storageService.heroPreviewExists(assetKey)) {
+                return;
+            }
+            Path sourceVideo = storageService.resolveSafe(sourceRelPath);
+            if (!Files.exists(sourceVideo)) {
+                return;
+            }
+            Path previewOut = storageService.resolveHeroPreviewOutput(assetKey);
+            int resolvedDur = durationSeconds > 0 ? durationSeconds : 15;
+            ffmpegService.extractHeroPreviewClip(sourceVideo, previewOut, resolvedDur);
+        } catch (Exception ignored) {
+            // Preview generation failure falls back cleanly to poster/backdrop image
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    @Async("mediaExecutor")
+    @EventListener(ApplicationReadyEvent.class)
+    public void warmExistingHeroPreviews() {
+        // Hero banner videos come exclusively from admin-uploaded Trailer video files.
+    }
+
+    @Async("mediaExecutor")
     public void processSportsHighlightAsync(String eventId, String relSourcePath) {
         processSportsHighlight(eventId, relSourcePath);
     }
@@ -206,6 +248,24 @@ public class MediaProcessingService {
                 }
             } catch (RuntimeException ignored) {
                 // Thumbnail extraction failure shouldn't fail full HLS transcode
+            }
+
+            try {
+                Path previewOut = storageService.resolveHeroPreviewOutput(assetKey);
+                if (!Files.exists(previewOut)) {
+                    ffmpegService.extractHeroPreviewClip(sourceVideo, previewOut, probe.durationSeconds());
+                }
+            } catch (RuntimeException ignored) {
+                // Preview clip failure shouldn't fail full HLS transcode
+            }
+
+            try {
+                if (!storageService.guestPreviewExists(assetKey)) {
+                    Path guestPreviewOut = storageService.resolveGuestPreviewOutput(assetKey);
+                    ffmpegService.extractGuestPreviewClip(sourceVideo, guestPreviewOut, probe.durationSeconds());
+                }
+            } catch (RuntimeException ex) {
+                log.warn("Guest preview generation failed for media asset {}", assetKey, ex);
             }
 
             metadataApplier.apply(probe, generatedThumbUrl);

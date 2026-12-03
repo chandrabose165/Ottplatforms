@@ -109,16 +109,25 @@ public class DataSeeder implements CommandLineRunner {
     }
 
     private void seedSubscriptionPlans() {
-        if (planRepo.count() > 0) return;
+        if (planRepo.count() > 0) {
+            backfillPlanMetadata();
+            return;
+        }
 
         SubscriptionPlan mobile = new SubscriptionPlan();
         mobile.setId("mobile");
         mobile.setName("Mobile");
         mobile.setPrice("₹149");
         mobile.setPriceAmount(149);
+        mobile.setQuarterlyPriceAmount(399);
+        mobile.setYearlyPriceAmount(999);
         mobile.setPeriod("/month");
         mobile.setQuality("HD Quality");
+        mobile.setMaxVideoQuality("720p");
         mobile.setDevices("1 Device");
+        mobile.setMaxScreens(1);
+        mobile.setAdsFree(false);
+        mobile.setDownloadsAllowed(false);
         mobile.setFeatures(List.of("HD Streaming", "1 Screen", "Mobile & Tablet", "Ads included"));
         mobile.setColor("from-slate-700 to-slate-800");
         mobile.setHighlight(false);
@@ -129,9 +138,15 @@ public class DataSeeder implements CommandLineRunner {
         premium.setName("Premium");
         premium.setPrice("₹299");
         premium.setPriceAmount(299);
+        premium.setQuarterlyPriceAmount(799);
+        premium.setYearlyPriceAmount(1499);
         premium.setPeriod("/month");
         premium.setQuality("Full HD");
+        premium.setMaxVideoQuality("1080p");
         premium.setDevices("2 Devices");
+        premium.setMaxScreens(2);
+        premium.setAdsFree(true);
+        premium.setDownloadsAllowed(true);
         premium.setFeatures(List.of("Full HD Streaming", "2 Screens", "All Devices", "Ad-free"));
         premium.setColor("from-blue-700 to-blue-900");
         premium.setHighlight(true);
@@ -143,15 +158,60 @@ public class DataSeeder implements CommandLineRunner {
         family.setName("Family");
         family.setPrice("₹499");
         family.setPriceAmount(499);
+        family.setQuarterlyPriceAmount(1299);
+        family.setYearlyPriceAmount(2499);
         family.setPeriod("/month");
         family.setQuality("4K Quality");
+        family.setMaxVideoQuality("4K");
         family.setDevices("6 Devices");
+        family.setMaxScreens(6);
+        family.setAdsFree(true);
+        family.setDownloadsAllowed(true);
         family.setFeatures(List.of("4K Ultra HD", "6 Screens", "All Devices", "Ad-free + Downloads"));
         family.setColor("from-purple-700 to-purple-900");
         family.setHighlight(false);
         family.setSortOrder(3);
 
         planRepo.saveAll(List.of(mobile, premium, family));
+    }
+
+    private void backfillPlanMetadata() {
+        List<SubscriptionPlan> existing = planRepo.findAllByOrderBySortOrderAsc();
+        boolean changed = false;
+        for (SubscriptionPlan plan : existing) {
+            if ("mobile".equals(plan.getId())) {
+                if (plan.getQuarterlyPriceAmount() == null) { plan.setQuarterlyPriceAmount(399); changed = true; }
+                if (plan.getYearlyPriceAmount() == null) { plan.setYearlyPriceAmount(999); changed = true; }
+                if (plan.getMaxScreens() <= 1 && plan.getMaxVideoQuality() == null) {
+                    plan.setMaxVideoQuality("720p");
+                    plan.setMaxScreens(1);
+                    changed = true;
+                }
+            } else if ("premium".equals(plan.getId())) {
+                if (plan.getQuarterlyPriceAmount() == null) { plan.setQuarterlyPriceAmount(799); changed = true; }
+                if (plan.getYearlyPriceAmount() == null) { plan.setYearlyPriceAmount(1499); changed = true; }
+                if (plan.getMaxScreens() < 2) {
+                    plan.setMaxVideoQuality("1080p");
+                    plan.setMaxScreens(2);
+                    plan.setAdsFree(true);
+                    plan.setDownloadsAllowed(true);
+                    changed = true;
+                }
+            } else if ("family".equals(plan.getId())) {
+                if (plan.getQuarterlyPriceAmount() == null) { plan.setQuarterlyPriceAmount(1299); changed = true; }
+                if (plan.getYearlyPriceAmount() == null) { plan.setYearlyPriceAmount(2499); changed = true; }
+                if (plan.getMaxScreens() < 6) {
+                    plan.setMaxVideoQuality("4K");
+                    plan.setMaxScreens(6);
+                    plan.setAdsFree(true);
+                    plan.setDownloadsAllowed(true);
+                    changed = true;
+                }
+            }
+        }
+        if (changed) {
+            planRepo.saveAll(existing);
+        }
     }
 
     private void seedPlatformSettings() {

@@ -1,4 +1,5 @@
 import Icon from './Icon.jsx'
+import BrandLogo from './BrandLogo.jsx'
 
 const navItems = [
   { label: 'Home', icon: 'home' },
@@ -34,13 +35,8 @@ function Sidebar({ activeItem, onNavigate, isOpen, onClose }) {
         }`}
       >
         {/* Logo */}
-        <div className="flex items-center gap-2.5 px-6 py-6">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-500">
-            <Icon name="play" className="h-4 w-4 text-white" />
-          </div>
-          <span className="text-xl font-black tracking-tight text-white">
-            Cineflick
-          </span>
+        <div className="flex items-center px-6 py-6">
+          <BrandLogo className="h-9 w-[150px] object-contain" />
         </div>
 
         {/* Main Nav */}

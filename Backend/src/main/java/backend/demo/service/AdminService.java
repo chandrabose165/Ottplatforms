@@ -53,6 +53,7 @@ public class AdminService {
     private final MediaStorageService storageService;
     private final MediaProcessingService processingService;
     private final ExternalSportsSyncService externalSportsSyncService;
+    private final PaymentService paymentService;
 
     public AdminService(
             MediaItemRepository mediaRepo,
@@ -82,7 +83,8 @@ public class AdminService {
             SubtitleTrackRepository subtitleRepo,
             MediaStorageService storageService,
             MediaProcessingService processingService,
-            ExternalSportsSyncService externalSportsSyncService) {
+            ExternalSportsSyncService externalSportsSyncService,
+            PaymentService paymentService) {
         this.mediaRepo = mediaRepo;
         this.seasonRepo = seasonRepo;
         this.episodeRepo = episodeRepo;
@@ -111,12 +113,13 @@ public class AdminService {
         this.storageService = storageService;
         this.processingService = processingService;
         this.externalSportsSyncService = externalSportsSyncService;
+        this.paymentService = paymentService;
     }
 
     public DashboardResponse getDashboard() {
         long userCount = userRepo.count();
         long streamCount = watchRepo.findAll().stream().mapToLong(ProfileWatchRecord::getWatchCount).sum();
-        int paidRevenue = paymentRepo.findByStatusOrderByCreatedAtDesc("Paid").stream()
+        int paidRevenue = paymentRepo.findByStatusInOrderByCreatedAtDesc(List.of("CAPTURED", "Paid")).stream()
                 .mapToInt(PaymentTransaction::getAmountValue)
                 .sum();
         long titlesCount = mediaRepo.count();
@@ -190,6 +193,10 @@ public class AdminService {
         item.setBackdropUrl(trimOrNull(request.backdropUrl()));
         item.setTrailerUrl(trimOrNull(request.trailerUrl()));
         item.setThumbnailUrl(trimOrNull(request.thumbnailUrl()));
+        item.setAccessTier(normalizeAccessTier(request.accessTier()));
+        item.setPurchasePrice(request.purchasePrice() != null && request.purchasePrice() > 0 ? request.purchasePrice() : null);
+        item.setRentalPrice(request.rentalPrice() != null && request.rentalPrice() > 0 ? request.rentalPrice() : null);
+        item.setRentalHours(request.rentalHours() != null && request.rentalHours() > 0 ? request.rentalHours() : 48);
         item.setCountry(trimOrNull(request.country()));
         item.setAgeRating(request.ageRating() != null && !request.ageRating().isBlank()
                 ? request.ageRating().trim()
@@ -201,9 +208,30 @@ public class AdminService {
         item.setTargetAgeGroup(trimOrNull(request.targetAgeGroup()));
         item.setProgress(0);
         item.setInCatalog(true);
+        item.setFeatured(Boolean.TRUE.equals(request.featured()));
         item.setPublished(Boolean.TRUE.equals(request.published()));
-        item.setProcessingStatus("READY");
-        item.setProcessingProgress(100);
+        item.setImdb(trimOrNull(request.imdb()));
+        item.setSubtitle(trimOrNull(request.subtitle()));
+        item.setBadge(trimOrNull(request.badge()));
+        if (request.tags() != null && !request.tags().isEmpty()) {
+            item.setTags(new ArrayList<>(request.tags().stream()
+                    .map(String::trim)
+                    .filter(s -> !s.isEmpty())
+                    .distinct()
+                    .toList()));
+        }
+        Instant parsedPublishAt = parseOptionalInstant(request.publishAt());
+        Instant parsedAvailableUntil = parseOptionalInstant(request.availableUntil());
+        validatePublishWindow(parsedPublishAt, parsedAvailableUntil);
+        item.setPublishAt(parsedPublishAt);
+        item.setAvailableUntil(parsedAvailableUntil);
+        item.setIntroStartSeconds(sanitizeTimestamp(request.introStartSeconds()));
+        item.setIntroEndSeconds(sanitizeTimestamp(request.introEndSeconds()));
+        item.setRecapStartSeconds(sanitizeTimestamp(request.recapStartSeconds()));
+        item.setRecapEndSeconds(sanitizeTimestamp(request.recapEndSeconds()));
+        item.setCreditsStartSeconds(sanitizeTimestamp(request.creditsStartSeconds()));
+        item.setProcessingStatus("NO_VIDEO");
+        item.setProcessingProgress(0);
         item.setUpdatedAt(Instant.now());
 
         if ("Series".equalsIgnoreCase(item.getType())) {
@@ -240,6 +268,12 @@ public class AdminService {
         MediaItem item = mediaRepo.findById(id)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Content item not found"));
         item.setPublished(!item.isPublished());
+        if (item.isPublished()) {
+            item.setPublishAt(null);
+            if (item.getAvailableUntil() != null && !item.getAvailableUntil().isAfter(Instant.now())) {
+                item.setAvailableUntil(null);
+            }
+        }
         item = mediaRepo.save(item);
         return DtoMapper.toMediaResponse(item);
     }
@@ -270,6 +304,51 @@ public class AdminService {
             String targetAgeGroup,
             MultipartFile backdropFile,
             MultipartFile trailerFile) {
+        return uploadContentWithVideo(
+                title, type, genre, description, year, originalLanguage, languages, rating,
+                durationMinutes, seasons, episodes, episodeDurationMinutes, seriesStatus,
+                imageUrl, posterFile, videoFile, published, country, ageRating,
+                kidsFriendly, contentCategory, targetAgeGroup, backdropFile, trailerFile,
+                null, null, null, null, null,
+                null, null, null, null, null);
+    }
+
+    @Transactional
+    public MediaAssetsResponse uploadContentWithVideo(
+            String title,
+            String type,
+            String genre,
+            String description,
+            Integer year,
+            String originalLanguage,
+            List<String> languages,
+            String rating,
+            Integer durationMinutes,
+            Integer seasons,
+            Integer episodes,
+            Integer episodeDurationMinutes,
+            String seriesStatus,
+            String imageUrl,
+            MultipartFile posterFile,
+            MultipartFile videoFile,
+            Boolean published,
+            String country,
+            String ageRating,
+            Boolean kidsFriendly,
+            String contentCategory,
+            String targetAgeGroup,
+            MultipartFile backdropFile,
+            MultipartFile trailerFile,
+            String accessTier,
+            String backdropUrl,
+            String trailerUrl,
+            String publishAt,
+            String availableUntil,
+            String thumbnailUrl,
+            MultipartFile thumbnailFile,
+            List<String> tags,
+            Boolean featured,
+            String imdb) {
         if (title == null || title.isBlank()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Title is required");
         }
@@ -284,7 +363,11 @@ public class AdminService {
                 title.trim(), type, genre, description, year, resolvedOrigLang, langList, rating,
                 durationMinutes, null, seasons, episodes, episodeDurationMinutes, seriesStatus,
                 imageUrl, published != null ? published : Boolean.TRUE,
-                country, ageRating, kidsFriendly, contentCategory, targetAgeGroup, null, null, null
+                country, ageRating, kidsFriendly, contentCategory, targetAgeGroup,
+                backdropUrl, trailerUrl, thumbnailUrl,
+                accessTier, null, null, null, publishAt, availableUntil,
+                null, null, null, null, null,
+                tags, featured, imdb, null, null
         );
         MediaResponse created = createContent(baseReq);
         MediaItem item = requireMediaItem(created.id());
@@ -298,6 +381,11 @@ public class AdminService {
             String rel = storageService.storeBackdrop(item.getId(), backdropFile);
             String filename = Paths.get(rel).getFileName().toString();
             item.setBackdropUrl("/api/media-assets/" + item.getId() + "/backdrop/" + filename);
+        }
+        if (thumbnailFile != null && !thumbnailFile.isEmpty()) {
+            String rel = storageService.storeThumbnail(item.getId(), thumbnailFile);
+            String filename = Paths.get(rel).getFileName().toString();
+            item.setThumbnailUrl("/api/media-assets/" + item.getId() + "/thumbnail/" + filename);
         }
         if (trailerFile != null && !trailerFile.isEmpty()) {
             String rel = storageService.storeTrailer(item.getId(), trailerFile);
@@ -376,6 +464,17 @@ public class AdminService {
     }
 
     @Transactional
+    public MediaAssetsResponse uploadThumbnailForContent(String id, MultipartFile thumbnailFile) {
+        MediaItem item = requireMediaItem(id);
+        String rel = storageService.storeThumbnail(id, thumbnailFile);
+        String filename = Paths.get(rel).getFileName().toString();
+        item.setThumbnailUrl("/api/media-assets/" + id + "/thumbnail/" + filename);
+        item.setUpdatedAt(Instant.now());
+        mediaRepo.save(item);
+        return getMediaAssets(id);
+    }
+
+    @Transactional
     public MediaAssetsResponse updateContentMetadata(String id, UpdateContentRequest request) {
         MediaItem item = requireMediaItem(id);
         if (request.title() != null && !request.title().isBlank()) item.setTitle(request.title().trim());
@@ -387,14 +486,29 @@ public class AdminService {
             item.setOriginalLanguage(request.originalLanguage().trim());
         }
         if (request.languages() != null && !request.languages().isEmpty()) {
-            item.setLanguages(request.languages().stream().map(String::trim).filter(s -> !s.isEmpty()).toList());
+            item.setLanguages(new ArrayList<>(request.languages().stream()
+                    .map(String::trim)
+                    .filter(s -> !s.isEmpty())
+                    .distinct()
+                    .toList()));
         }
+        if (request.tags() != null) {
+            item.setTags(new ArrayList<>(request.tags().stream()
+                    .map(String::trim)
+                    .filter(s -> !s.isEmpty())
+                    .distinct()
+                    .toList()));
+        }
+        if (request.featured() != null) item.setFeatured(request.featured());
         if (request.rating() != null && !request.rating().isBlank()) item.setRating(request.rating().trim());
         if (request.duration() != null && !request.duration().isBlank()) item.setDuration(request.duration().trim());
         if (request.seasons() != null) item.setSeasons(request.seasons());
         if (request.episodes() != null) item.setEpisodes(request.episodes());
         if (request.seriesStatus() != null) item.setSeriesStatus(request.seriesStatus());
         if (request.published() != null) item.setPublished(request.published());
+        if (request.publishAt() != null) item.setPublishAt(parseOptionalInstant(request.publishAt()));
+        if (request.availableUntil() != null) item.setAvailableUntil(parseOptionalInstant(request.availableUntil()));
+        validatePublishWindow(item.getPublishAt(), item.getAvailableUntil());
         if (request.country() != null) item.setCountry(trimOrNull(request.country()));
         if (request.ageRating() != null && !request.ageRating().isBlank()) item.setAgeRating(request.ageRating().trim());
         if (request.kidsFriendly() != null) item.setKidsFriendly(request.kidsFriendly());
@@ -404,6 +518,18 @@ public class AdminService {
         if (request.backdropUrl() != null) item.setBackdropUrl(trimOrNull(request.backdropUrl()));
         if (request.trailerUrl() != null) item.setTrailerUrl(trimOrNull(request.trailerUrl()));
         if (request.thumbnailUrl() != null) item.setThumbnailUrl(trimOrNull(request.thumbnailUrl()));
+        if (request.accessTier() != null) item.setAccessTier(normalizeAccessTier(request.accessTier()));
+        if (request.purchasePrice() != null) item.setPurchasePrice(request.purchasePrice() > 0 ? request.purchasePrice() : null);
+        if (request.rentalPrice() != null) item.setRentalPrice(request.rentalPrice() > 0 ? request.rentalPrice() : null);
+        if (request.rentalHours() != null && request.rentalHours() > 0) item.setRentalHours(request.rentalHours());
+        if (request.introStartSeconds() != null) item.setIntroStartSeconds(sanitizeTimestamp(request.introStartSeconds()));
+        if (request.introEndSeconds() != null) item.setIntroEndSeconds(sanitizeTimestamp(request.introEndSeconds()));
+        if (request.recapStartSeconds() != null) item.setRecapStartSeconds(sanitizeTimestamp(request.recapStartSeconds()));
+        if (request.recapEndSeconds() != null) item.setRecapEndSeconds(sanitizeTimestamp(request.recapEndSeconds()));
+        if (request.creditsStartSeconds() != null) item.setCreditsStartSeconds(sanitizeTimestamp(request.creditsStartSeconds()));
+        if (request.imdb() != null) item.setImdb(trimOrNull(request.imdb()));
+        if (request.subtitle() != null) item.setSubtitle(trimOrNull(request.subtitle()));
+        if (request.badge() != null) item.setBadge(trimOrNull(request.badge()));
         item.setUpdatedAt(Instant.now());
         mediaRepo.save(item);
         return getMediaAssets(id);
@@ -594,6 +720,11 @@ public class AdminService {
             ep.setOriginalLanguage(request.originalLanguage().trim());
         }
         if (request.published() != null) ep.setPublished(request.published());
+        if (request.introStartSeconds() != null) ep.setIntroStartSeconds(sanitizeTimestamp(request.introStartSeconds()));
+        if (request.introEndSeconds() != null) ep.setIntroEndSeconds(sanitizeTimestamp(request.introEndSeconds()));
+        if (request.recapStartSeconds() != null) ep.setRecapStartSeconds(sanitizeTimestamp(request.recapStartSeconds()));
+        if (request.recapEndSeconds() != null) ep.setRecapEndSeconds(sanitizeTimestamp(request.recapEndSeconds()));
+        if (request.creditsStartSeconds() != null) ep.setCreditsStartSeconds(sanitizeTimestamp(request.creditsStartSeconds()));
         ep.setUpdatedAt(Instant.now());
         ep = episodeRepo.save(ep);
         return toAdminEpisodeResponse(ep);
@@ -968,11 +1099,7 @@ public class AdminService {
 
     @Transactional
     public AdminPaymentResponse refundPayment(String id) {
-        PaymentTransaction tx = paymentRepo.findById(id)
-                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Payment transaction not found"));
-        tx.setStatus("Refunded");
-        tx = paymentRepo.save(tx);
-        return DtoMapper.toAdminPaymentResponse(tx);
+        return DtoMapper.toAdminPaymentResponse(paymentService.refundPaymentForAdmin(id));
     }
 
     public PlatformSettingsResponse getSettings() {
@@ -1048,7 +1175,12 @@ public class AdminService {
                 item.getUpdatedAt(),
                 qualities,
                 audios,
-                subs
+                subs,
+                item.getIntroStartSeconds(),
+                item.getIntroEndSeconds(),
+                item.getRecapStartSeconds(),
+                item.getRecapEndSeconds(),
+                item.getCreditsStartSeconds()
         );
     }
 
@@ -1080,7 +1212,9 @@ public class AdminService {
                 ep.getProcessingProgress() != null ? ep.getProcessingProgress() : 100,
                 ep.getProcessingError(), hlsReady,
                 hlsReady ? "/api/episodes/" + ep.getId() + "/hls/master.m3u8" : null,
-                ep.isPublished(), 0, 0, qualities, audios, subs
+                ep.isPublished(), 0, 0, qualities, audios, subs,
+                ep.getIntroStartSeconds(), ep.getIntroEndSeconds(),
+                ep.getRecapStartSeconds(), ep.getRecapEndSeconds(), ep.getCreditsStartSeconds()
         );
     }
 
@@ -1186,5 +1320,37 @@ public class AdminService {
     private String trimOrNull(String value) {
         if (value == null || value.isBlank()) return null;
         return value.trim();
+    }
+
+    private String normalizeAccessTier(String value) {
+        if (value == null || value.isBlank()) return "FREE";
+        return "PREMIUM".equalsIgnoreCase(value.trim()) ? "PREMIUM" : "FREE";
+    }
+
+    private Integer sanitizeTimestamp(Integer value) {
+        if (value == null || value < 0) return null;
+        return value;
+    }
+
+    private void validatePublishWindow(Instant publishAt, Instant availableUntil) {
+        if (publishAt != null && availableUntil != null && !availableUntil.isAfter(publishAt)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Availability ending must be after Publish date and time");
+        }
+    }
+
+    private Instant parseOptionalInstant(String value) {
+        if (value == null || value.isBlank()) return null;
+        String trimmed = value.trim();
+        try {
+            return Instant.parse(trimmed);
+        } catch (Exception ignored) {
+            try {
+                return java.time.LocalDateTime.parse(trimmed)
+                        .atZone(java.time.ZoneId.systemDefault())
+                        .toInstant();
+            } catch (Exception ex) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid publishAt date/time format");
+            }
+        }
     }
 }

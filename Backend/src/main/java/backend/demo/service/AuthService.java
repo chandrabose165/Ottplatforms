@@ -35,6 +35,7 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final DataSeeder dataSeeder;
+    private final PaymentService paymentService;
     private final SecureRandom random = new SecureRandom();
 
     public AuthService(
@@ -49,7 +50,8 @@ public class AuthService {
             PasswordResetTokenRepository resetTokenRepo,
             PasswordEncoder passwordEncoder,
             JwtService jwtService,
-            DataSeeder dataSeeder) {
+            DataSeeder dataSeeder,
+            PaymentService paymentService) {
         this.userRepo = userRepo;
         this.profileRepo = profileRepo;
         this.favoriteRepo = favoriteRepo;
@@ -62,6 +64,7 @@ public class AuthService {
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
         this.dataSeeder = dataSeeder;
+        this.paymentService = paymentService;
     }
 
     public AuthResponse login(LoginRequest request) {
@@ -287,9 +290,8 @@ public class AuthService {
                 .map(DtoMapper::toProfileResponse)
                 .toList();
 
+        ActiveSubscriptionResponse activeSub = paymentService.getCurrentSubscription(user.getId());
         UserSubscription sub = subscriptionRepo.findByUserId(user.getId()).orElse(null);
-        SubscriptionPlan plan = sub != null ? planRepo.findById(sub.getPlanId()).orElse(null) : null;
-        ActiveSubscriptionResponse activeSub = DtoMapper.toActiveSubscriptionResponse(sub, plan);
 
         List<String> favorites = favoriteRepo.findByUserIdOrderByCreatedAtAsc(user.getId())
                 .stream()

@@ -18,6 +18,9 @@ export function AdminSeriesSeasonsManager({ series, onClose }) {
   const [activeEpTracksId, setActiveEpTracksId] = useState(null)
   const [epTrackLangCode, setEpTrackLangCode] = useState('hi')
   const [epTrackName, setEpTrackName] = useState('Hindi')
+  const [epSkipForm, setEpSkipForm] = useState({
+    introStartSeconds: '', introEndSeconds: '', recapStartSeconds: '', recapEndSeconds: '', creditsStartSeconds: '',
+  })
   const [statusMsg, setStatusMsg] = useState('')
 
   useEffect(() => {
@@ -162,7 +165,19 @@ export function AdminSeriesSeasonsManager({ series, onClose }) {
                   <div className="flex gap-2">
                     <button
                       className="text-[11px] text-blue-300 hover:text-blue-200"
-                      onClick={() => setActiveEpTracksId((cur) => (cur === ep.id ? null : ep.id))}
+                      onClick={() => {
+                        setActiveEpTracksId((cur) => {
+                          if (cur === ep.id) return null
+                          setEpSkipForm({
+                            introStartSeconds: ep.introStartSeconds != null ? String(ep.introStartSeconds) : '',
+                            introEndSeconds: ep.introEndSeconds != null ? String(ep.introEndSeconds) : '',
+                            recapStartSeconds: ep.recapStartSeconds != null ? String(ep.recapStartSeconds) : '',
+                            recapEndSeconds: ep.recapEndSeconds != null ? String(ep.recapEndSeconds) : '',
+                            creditsStartSeconds: ep.creditsStartSeconds != null ? String(ep.creditsStartSeconds) : '',
+                          })
+                          return ep.id
+                        })
+                      }}
                       type="button"
                     >
                       Tracks
@@ -237,6 +252,43 @@ export function AdminSeriesSeasonsManager({ series, onClose }) {
                         type="file"
                       />
                     </label>
+                    <div className="mt-2 flex w-full flex-wrap items-center gap-1.5 border-t border-white/5 pt-2">
+                      <span className="text-[10px] font-semibold text-slate-400">Skip Timestamps (sec):</span>
+                      {[
+                        ['introStartSeconds', 'Intro Start'],
+                        ['introEndSeconds', 'Intro End'],
+                        ['recapStartSeconds', 'Recap Start'],
+                        ['recapEndSeconds', 'Recap End'],
+                        ['creditsStartSeconds', 'Credits Start'],
+                      ].map(([field, label]) => (
+                        <input
+                          className={`${inputCls} w-24`}
+                          key={field}
+                          min="0"
+                          onChange={(e) => setEpSkipForm((p) => ({ ...p, [field]: e.target.value }))}
+                          placeholder={label}
+                          type="number"
+                          value={epSkipForm[field]}
+                        />
+                      ))}
+                      <button
+                        className="rounded-lg bg-blue-600 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-blue-500"
+                        onClick={async () => {
+                          const toSec = (val) => (String(val ?? '').trim() === '' ? -1 : Number(val))
+                          await cineflickApi.updateAdminEpisode(ep.id, {
+                            introStartSeconds: toSec(epSkipForm.introStartSeconds),
+                            introEndSeconds: toSec(epSkipForm.introEndSeconds),
+                            recapStartSeconds: toSec(epSkipForm.recapStartSeconds),
+                            recapEndSeconds: toSec(epSkipForm.recapEndSeconds),
+                            creditsStartSeconds: toSec(epSkipForm.creditsStartSeconds),
+                          })
+                          await reloadSeasons()
+                        }}
+                        type="button"
+                      >
+                        Save Timestamps
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>

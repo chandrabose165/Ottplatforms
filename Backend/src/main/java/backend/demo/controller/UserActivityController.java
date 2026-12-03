@@ -4,9 +4,17 @@ import backend.demo.config.SecurityUtils;
 import backend.demo.dto.CatalogDtos.*;
 import backend.demo.service.UserActivityService;
 import jakarta.validation.Valid;
+import java.io.IOException;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import org.springframework.core.io.Resource;
+import org.springframework.core.io.support.ResourceRegion;
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpRange;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -89,30 +97,52 @@ public class UserActivityController {
     public ResponseEntity<Resource> streamHlsAsset(
             @PathVariable String mediaId,
             @PathVariable String assetPath) {
-        SecurityUtils.requireUserId();
-        Resource resource = activityService.loadHlsAsset(mediaId, assetPath, SecurityUtils.isAdmin());
+        Long userId = SecurityUtils.requireUserId();
+        Resource resource = activityService.loadHlsAsset(mediaId, assetPath, userId, SecurityUtils.isAdmin());
         return buildHlsResponse(resource, assetPath);
     }
 
     @GetMapping("/media-assets/{mediaId}/poster/{filename}")
-    public ResponseEntity<Resource> getPosterAsset(
+    public ResponseEntity<ResourceRegion> getPosterAsset(
             @PathVariable String mediaId,
-            @PathVariable String filename) {
-        return serveMediaAssetFile(mediaId, "poster", filename);
+            @PathVariable String filename,
+            @RequestHeader HttpHeaders headers) {
+        return serveMediaAssetFile(mediaId, "poster", filename, headers);
     }
 
     @GetMapping("/media-assets/{mediaId}/backdrop/{filename}")
-    public ResponseEntity<Resource> getBackdropAsset(
+    public ResponseEntity<ResourceRegion> getBackdropAsset(
             @PathVariable String mediaId,
-            @PathVariable String filename) {
-        return serveMediaAssetFile(mediaId, "backdrop", filename);
+            @PathVariable String filename,
+            @RequestHeader HttpHeaders headers) {
+        return serveMediaAssetFile(mediaId, "backdrop", filename, headers);
+    }
+
+    @GetMapping("/media-assets/{mediaId}/thumbnail/{filename}")
+    public ResponseEntity<ResourceRegion> getThumbnailAsset(
+            @PathVariable String mediaId,
+            @PathVariable String filename,
+            @RequestHeader HttpHeaders headers) {
+        return serveMediaAssetFile(mediaId, "thumbnail", filename, headers);
     }
 
     @GetMapping("/media-assets/{mediaId}/trailer/{filename}")
-    public ResponseEntity<Resource> getTrailerAsset(
+    public ResponseEntity<ResourceRegion> getTrailerAsset(
             @PathVariable String mediaId,
-            @PathVariable String filename) {
-        return serveMediaAssetFile(mediaId, "trailer", filename);
+            @PathVariable String filename,
+            @RequestHeader HttpHeaders headers) {
+        return serveMediaAssetFile(mediaId, "trailer", filename, headers);
+    }
+
+    @GetMapping("/media-assets/{mediaId}/preview/{filename}")
+    public ResponseEntity<ResourceRegion> getPreviewAsset(
+            @PathVariable String mediaId,
+            @PathVariable String filename,
+            @RequestHeader HttpHeaders headers) {
+        Resource preview = "guest_preview.mp4".equalsIgnoreCase(filename)
+                ? activityService.loadGuestPreviewAsset(mediaId, SecurityUtils.optionalUserId())
+                : activityService.loadMediaAsset(mediaId, "preview", filename);
+        return serveMediaAssetFile(preview, filename, headers);
     }
 
     public static ResponseEntity<Resource> buildHlsResponse(Resource resource, String assetPath) {
@@ -129,13 +159,31 @@ public class UserActivityController {
         } else {
             contentType = MediaType.APPLICATION_OCTET_STREAM;
         }
-        return ResponseEntity.ok()
+        ResponseEntity.BodyBuilder builder = ResponseEntity.ok()
                 .contentType(contentType)
-                .body(resource);
+                .header(HttpHeaders.ACCEPT_RANGES, "bytes")
+                .cacheControl(lower.endsWith(".m3u8")
+                        ? CacheControl.noCache()
+                        : CacheControl.maxAge(300, TimeUnit.SECONDS).cachePrivate());
+        try {
+            long len = resource.contentLength();
+            if (len >= 0) {
+                builder.contentLength(len);
+            }
+        } catch (IOException ignored) {
+            // Length header optional if stream cannot report size
+        }
+        return builder.body(resource);
     }
 
-    private ResponseEntity<Resource> serveMediaAssetFile(String mediaId, String kind, String filename) {
+    private ResponseEntity<ResourceRegion> serveMediaAssetFile(
+            String mediaId, String kind, String filename, HttpHeaders headers) {
         Resource resource = activityService.loadMediaAsset(mediaId, kind, filename);
+        return serveMediaAssetFile(resource, filename, headers);
+    }
+
+    private ResponseEntity<ResourceRegion> serveMediaAssetFile(
+            Resource resource, String filename, HttpHeaders headers) {
         String lower = filename.toLowerCase(Locale.ROOT);
         MediaType type;
         if (lower.endsWith(".png")) {
@@ -151,9 +199,32 @@ public class UserActivityController {
         } else {
             type = MediaType.IMAGE_JPEG;
         }
-        return ResponseEntity.ok()
+        long contentLength;
+        try {
+            contentLength = resource.contentLength();
+        } catch (IOException ex) {
+            contentLength = 0;
+        }
+        List<HttpRange> ranges = headers != null ? headers.getRange() : List.of();
+        long maxChunkBytes = 1024L * 1024L;
+        if (ranges.isEmpty() || contentLength <= 0) {
+            ResourceRegion fullRegion = new ResourceRegion(resource, 0, Math.max(0, contentLength));
+            return ResponseEntity.status(HttpStatus.OK)
+                    .contentType(type)
+                    .header(HttpHeaders.ACCEPT_RANGES, "bytes")
+                    .cacheControl(CacheControl.maxAge(300, TimeUnit.SECONDS).cachePublic())
+                    .body(fullRegion);
+        }
+        HttpRange range = ranges.get(0);
+        long start = range.getRangeStart(contentLength);
+        long end = range.getRangeEnd(contentLength);
+        long rangeLength = Math.min(maxChunkBytes, Math.max(0, end - start + 1));
+        ResourceRegion region = new ResourceRegion(resource, start, rangeLength);
+        return ResponseEntity.status(HttpStatus.PARTIAL_CONTENT)
                 .contentType(type)
-                .body(resource);
+                .header(HttpHeaders.ACCEPT_RANGES, "bytes")
+                .cacheControl(CacheControl.maxAge(300, TimeUnit.SECONDS).cachePublic())
+                .body(region);
     }
 
     @GetMapping("/ratings")
