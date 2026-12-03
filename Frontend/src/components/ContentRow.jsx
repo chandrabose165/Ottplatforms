@@ -23,7 +23,13 @@ function ContentRow({
   function scrollRow(direction) {
     const row = rowRef.current
     if (!row) return
-    row.scrollBy({ left: direction * Math.max(row.clientWidth * 0.8, 240), behavior: 'smooth' })
+    const firstCard = row.firstElementChild
+    if (!firstCard) return
+    const gap = Number.parseFloat(window.getComputedStyle(row).columnGap) || 0
+    row.scrollBy({
+      left: direction * (firstCard.getBoundingClientRect().width + gap),
+      behavior: 'smooth',
+    })
   }
 
   return (

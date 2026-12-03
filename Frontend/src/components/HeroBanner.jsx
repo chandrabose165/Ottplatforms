@@ -125,8 +125,29 @@ function HeroBanner({ slides = [], favorites = [], onPlay, onFavorite, onSelect 
   const [activeIndex, setActiveIndex] = useState(0)
   const [paused, setPaused] = useState(false)
   const [muted, setMuted] = useState(true)
+  const thumbnailStripRef = useRef(null)
 
   const safeIndex = slides.length > 0 ? activeIndex % slides.length : 0
+
+  useEffect(() => {
+    const strip = thumbnailStripRef.current
+    const activeThumbnail = strip?.querySelector(`[data-slide-index="${safeIndex}"]`)
+    if (!strip || !activeThumbnail) return
+
+    const stripBounds = strip.getBoundingClientRect()
+    const thumbnailBounds = activeThumbnail.getBoundingClientRect()
+    const thumbnailLeft = thumbnailBounds.left - stripBounds.left + strip.scrollLeft
+    const thumbnailRight = thumbnailLeft + thumbnailBounds.width
+
+    if (thumbnailLeft < strip.scrollLeft) {
+      strip.scrollTo({ left: thumbnailLeft, behavior: 'smooth' })
+    } else if (thumbnailRight > strip.scrollLeft + strip.clientWidth) {
+      strip.scrollTo({
+        left: thumbnailRight - strip.clientWidth,
+        behavior: 'smooth',
+      })
+    }
+  }, [safeIndex, slides.length])
 
   useEffect(() => {
     if (paused || slides.length <= 1) return undefined
@@ -161,7 +182,7 @@ function HeroBanner({ slides = [], favorites = [], onPlay, onFavorite, onSelect 
     <section
       aria-label="Featured titles"
       aria-roledescription="carousel"
-      className="group/hero relative h-[76vh] min-h-[540px] max-h-[900px] w-full overflow-hidden bg-[#0f1014] sm:h-[82vh] lg:h-[88vh]"
+      className="group/hero sticky top-0 z-0 h-[76vh] min-h-[540px] max-h-[900px] w-full overflow-hidden bg-[#0f1014] sm:h-[82vh] lg:h-[88vh]"
       onBlurCapture={() => setPaused(false)}
       onFocusCapture={() => setPaused(true)}
       onMouseEnter={() => setPaused(true)}
@@ -425,18 +446,24 @@ function HeroBanner({ slides = [], favorites = [], onPlay, onFavorite, onSelect 
               >
                 <Icon className="h-4 w-4" name="chevronLeft" />
               </button>
-              <div className="flex items-center gap-2">
-                {slides.slice(0, 6).map((media, index) => {
+              <div
+                aria-label="Featured title previews"
+                className="hotstar-scroll-hide flex max-w-[min(60vw,450px)] items-center gap-2 overflow-x-auto scroll-smooth"
+                ref={thumbnailStripRef}
+                role="group"
+              >
+                {slides.map((media, index) => {
                   const thumb = media.backdropUrl || media.image
                   const isActive = safeIndex === index
                   return (
                     <button
                       aria-label={`Jump to ${media.title}`}
-                      className={`relative h-10 w-[72px] overflow-hidden rounded-md transition-all ${
+                      className={`relative h-10 w-[72px] shrink-0 overflow-hidden rounded-md transition-all ${
                         isActive
                           ? 'scale-105 ring-2 ring-white shadow-lg shadow-black/80'
                           : 'opacity-50 ring-1 ring-white/20 hover:opacity-100'
                       }`}
+                      data-slide-index={index}
                       key={media.id}
                       onClick={() => setActiveIndex(index)}
                       type="button"

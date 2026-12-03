@@ -259,8 +259,9 @@ function HomePage({
         slides={featuredTitles}
       />
 
-      {/* Overlapping Content Shelves Container aligned right of the fixed left rail */}
-      <div className="relative z-20 -mt-12 px-4 sm:-mt-14 sm:px-8 lg:-mt-20 lg:pl-[112px] lg:pr-10">
+      {/* Overlapping Content Shelves Container that glides over the sticky Hero */}
+      <div className="relative z-20 -mt-16 bg-gradient-to-b from-transparent via-[#0f1014]/95 to-[#0f1014] pt-4">
+        <div className="bg-[#0f1014] px-4 sm:px-8 lg:pl-[112px] lg:pr-10">
         {continueWatching.length > 0 && (
           <ContentRow
             items={continueWatching}
@@ -701,6 +702,7 @@ function HomePage({
             </div>
           </div>
         </footer>
+        </div>
       </div>
     </div>
   )
