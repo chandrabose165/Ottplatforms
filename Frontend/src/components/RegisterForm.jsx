@@ -151,7 +151,7 @@ function RegisterForm({ onLogin, onSwitch }) {
       <InputField
         label="Full Name"
         name="name"
-        placeholder="Varisa Chandrabose"
+        placeholder="Full Name"
         value={form.name}
         onChange={update}
         error={errors.name}
