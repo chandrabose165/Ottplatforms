@@ -2,6 +2,8 @@ import Hls from 'hls.js'
 import { useEffect, useRef, useState } from 'react'
 import Icon from './Icon.jsx'
 
+const HERO_SLIDE_INTERVAL_MS = 4000
+
 function isHlsStream(url) {
   if (!url) return false
   return String(url).toLowerCase().split('?')[0].endsWith('.m3u8')
@@ -130,7 +132,7 @@ function HeroBanner({ slides = [], favorites = [], onPlay, onFavorite, onSelect 
     if (paused || slides.length <= 1) return undefined
     const timer = window.setTimeout(() => {
       setActiveIndex((prev) => (prev + 1) % slides.length)
-    }, 300000)
+    }, HERO_SLIDE_INTERVAL_MS)
     return () => window.clearTimeout(timer)
   }, [paused, safeIndex, slides.length])
 
