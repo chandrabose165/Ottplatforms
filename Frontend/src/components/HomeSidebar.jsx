@@ -36,6 +36,7 @@ const ACCOUNT_LINKS = [
 function HomeSidebar({
   activeSection = 'Home',
   user,
+  loggedIn = false,
   membership = 'FREE',
   onSelectItem,
   onNavigate,
@@ -47,6 +48,12 @@ function HomeSidebar({
   const displayName = user?.name || 'Guest'
   const avatarInitial = displayName.trim().charAt(0).toUpperCase() || 'U'
   const hasPaidPlan = String(membership || '').toUpperCase() !== 'FREE'
+  const sidebarItems = loggedIn
+    ? SIDEBAR_ITEMS
+    : SIDEBAR_ITEMS.filter((item) => item.id !== 'My Space' && item.id !== 'Search')
+  const mobileTabs = loggedIn
+    ? MOBILE_TABS
+    : MOBILE_TABS.filter((item) => item.id !== 'My Space' && item.id !== 'Search')
 
   return (
     <>
@@ -95,7 +102,7 @@ function HomeSidebar({
 
         {/* Vertically Centered JioHotstar Icon Rail */}
         <nav aria-label="Home sections" className="my-auto flex flex-col gap-1 px-4">
-          {SIDEBAR_ITEMS.map((item) => {
+          {sidebarItems.map((item) => {
             const isActive = activeSection === item.id
             return (
               <button
@@ -225,22 +232,26 @@ function HomeSidebar({
             </button>
           </div>
           <div className="pointer-events-auto flex items-center gap-2">
-            <button
-              aria-label="Search titles"
-              className="grid h-9 w-9 place-items-center rounded-full bg-white/10 text-white backdrop-blur"
-              onClick={() => onSelectItem('Search')}
-              type="button"
-            >
-              <Icon className="h-4 w-4" name="search" />
-            </button>
-            <button
-              aria-label="Account settings"
-              className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-[#095ae5] to-[#062794] text-xs font-bold text-white"
-              onClick={() => onNavigate?.('My Space')}
-              type="button"
-            >
-              {avatarInitial}
-            </button>
+            {loggedIn && (
+              <>
+                <button
+                  aria-label="Search titles"
+                  className="grid h-9 w-9 place-items-center rounded-full bg-white/10 text-white backdrop-blur"
+                  onClick={() => onSelectItem('Search')}
+                  type="button"
+                >
+                  <Icon className="h-4 w-4" name="search" />
+                </button>
+                <button
+                  aria-label="Account settings"
+                  className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-[#095ae5] to-[#062794] text-xs font-bold text-white"
+                  onClick={() => onNavigate?.('My Space')}
+                  type="button"
+                >
+                  {avatarInitial}
+                </button>
+              </>
+            )}
           </div>
         </div>
         <div className="hotstar-scroll-hide pointer-events-auto mt-2.5 flex items-center gap-2 overflow-x-auto pb-0.5">
@@ -272,8 +283,8 @@ function HomeSidebar({
         aria-label="Mobile home navigation"
         className="cf-mobile-nav fixed inset-x-0 bottom-0 z-40 border-t border-white/[0.08] bg-[#0f1014]/95 px-1 py-1.5 backdrop-blur-xl lg:hidden"
       >
-        <div className="grid grid-cols-6 gap-0.5">
-          {MOBILE_TABS.map((item) => {
+        <div className="grid gap-0.5" style={{ gridTemplateColumns: `repeat(${mobileTabs.length}, minmax(0, 1fr))` }}>
+          {mobileTabs.map((item) => {
             const isActive = activeSection === item.id
             return (
               <button

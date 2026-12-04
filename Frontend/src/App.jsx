@@ -549,6 +549,7 @@ export default function App() {
       <div className="min-h-screen bg-[#0f1014] text-white">
         <HomeSidebar
           activeSection={guestIsSearch ? 'Search' : homeSidebarSection}
+          loggedIn={false}
           membership="FREE"
           onNavigate={() => openPublicAuth('register')}
           onSelectItem={(sectionId) => {
@@ -889,6 +890,7 @@ export default function App() {
       <div className="min-h-screen">
         <HomeSidebar
           activeSection={sidebarActiveSection}
+          loggedIn={loggedIn}
           membership={subscription?.name || currentUser?.membership || 'FREE'}
           onLogout={handleLogout}
           onNavigate={(target) => {
