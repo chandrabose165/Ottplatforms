@@ -3,10 +3,10 @@ function BrandLogo({ className, variant = 'navbar' }) {
 
   return (
     <img
-      alt={isFullLogo ? 'Cineflick streaming movies and shows' : 'Cineflick'}
+      alt={isFullLogo ? 'Zineflix streaming movies and shows' : 'Zineflix'}
       className={className}
       draggable="false"
-      src={isFullLogo ? '/cineflick-logo.png' : '/cineflick-navbar-logo.png'}
+      src={isFullLogo ? '/zineflix-logo.png' : '/zineflix-navbar-logo.png'}
     />
   )
 }

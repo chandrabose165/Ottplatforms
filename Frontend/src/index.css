@@ -66,7 +66,34 @@ body {
   min-width: 320px;
   min-height: 100vh;
   margin: 0;
-  background: #0a0a0f;
+  background: #080808;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.app-container {
+  min-height: 100vh;
+  overflow: visible;
+}
+
+.sidebar {
+  position: fixed;
+  left: 0;
+  top: 0;
+  height: 100vh;
+  z-index: 40;
+}
+
+.main-content {
+  margin-left: 0;
+  min-height: 100vh;
+  overflow: visible;
+}
+
+@media (min-width: 1024px) {
+  .main-content {
+    margin-left: 70px;
+  }
 }
 
 .app-page-content {
@@ -84,6 +111,15 @@ body {
 }
 
 .cf-sidebar-expanded {
+  width: 70px;
+  background: transparent;
+}
+
+.cf-sidebar-expanded::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: -1;
   width: 280px;
   background: linear-gradient(
     90deg,
@@ -92,16 +128,12 @@ body {
     rgb(15 16 20 / 78%) 82%,
     transparent 100%
   );
+  pointer-events: none;
 }
 
 .cf-sidebar-collapsed {
-  width: 96px;
-  background: linear-gradient(
-    90deg,
-    rgb(15 16 20 / 92%) 0%,
-    rgb(15 16 20 / 48%) 68%,
-    transparent 100%
-  );
+  width: 70px;
+  background: #0f1014;
 }
 
 .cf-sidebar-header {
@@ -205,9 +237,12 @@ html {
 
 .cf-splash-screen {
   background:
-    radial-gradient(circle at 38% 42%, rgba(0, 198, 255, 0.08), transparent 45%),
-    radial-gradient(circle at 64% 52%, rgba(255, 138, 0, 0.08), transparent 48%),
-    radial-gradient(circle at 50% 50%, #171a20 0%, #0b0d10 72%, #060709 100%);
+    radial-gradient(ellipse 38% 36% at 24% 48%, rgb(30 64 175 / 24%), transparent 72%),
+    radial-gradient(ellipse 34% 38% at 48% 46%, rgb(126 34 206 / 22%), transparent 72%),
+    radial-gradient(ellipse 38% 36% at 76% 48%, rgb(185 28 28 / 25%), transparent 72%),
+    radial-gradient(ellipse 32% 22% at 30% 78%, rgb(37 99 235 / 16%), transparent 76%),
+    radial-gradient(ellipse 32% 22% at 72% 78%, rgb(234 88 12 / 18%), transparent 76%),
+    radial-gradient(circle at 50% 50%, #090910 0%, #040407 70%, #000000 100%);
   transition:
     opacity 1.35s cubic-bezier(0.16, 1, 0.3, 1),
     transform 1.35s cubic-bezier(0.16, 1, 0.3, 1),
@@ -221,127 +256,7 @@ html {
   pointer-events: none;
 }
 
-.cf-projector-beam {
-  position: absolute;
-  top: -18%;
-  left: 50%;
-  width: 68vw;
-  height: 75vh;
-  transform: translateX(-50%);
-  background: conic-gradient(
-    from 180deg at 50% 0%,
-    transparent 155deg,
-    rgba(0, 198, 255, 0.045) 172deg,
-    rgba(255, 255, 255, 0.05) 180deg,
-    rgba(255, 138, 0, 0.045) 188deg,
-    transparent 205deg
-  );
-  filter: blur(22px);
-  opacity: 0;
-  animation: cf-beam-fade-in 3.8s cubic-bezier(0.37, 0, 0.63, 1) 0.35s forwards;
-  pointer-events: none;
-}
-
-.cf-splash-halo {
-  background: radial-gradient(
-    circle,
-    rgba(0, 198, 255, 0.24) 0%,
-    rgba(255, 138, 0, 0.16) 45%,
-    transparent 72%
-  );
-  filter: blur(26px);
-  opacity: 0;
-  transform: scale(0.72);
-}
-
-.play-intro .cf-projector-beam {
-  animation-play-state: running;
-}
-
-.play-intro .cf-splash-halo {
-  animation: cf-halo-bloom 4.4s cubic-bezier(0.37, 0, 0.63, 1) 0.4s forwards;
-}
-
-.cf-splash-flare {
-  position: absolute;
-  top: 50%;
-  left: -25%;
-  width: 150%;
-  height: 2px;
-  transform: translateY(-50%) scaleX(0);
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(0, 198, 255, 0.35) 25%,
-    rgba(255, 255, 255, 0.95) 50%,
-    rgba(255, 138, 0, 0.4) 75%,
-    transparent 100%
-  );
-  box-shadow: 0 0 18px rgba(255, 255, 255, 0.7), 0 0 36px rgba(0, 198, 255, 0.45);
-  opacity: 0;
-  pointer-events: none;
-}
-
-.play-intro .cf-splash-flare {
-  animation: cf-anamorphic-sweep 2.4s cubic-bezier(0.16, 1, 0.3, 1) 1.75s forwards;
-}
-
-.cf-wordmark {
-  opacity: 0;
-  transform: translateY(18px) scale(0.96);
-  filter: drop-shadow(0 10px 26px rgba(0, 0, 0, 0.75));
-}
-
-.play-intro .cf-wordmark {
-  animation: cf-wordmark-glide 2.2s cubic-bezier(0.16, 1, 0.3, 1) 1.45s forwards;
-}
-
-.cf-shockwave {
-  z-index: 20;
-  transform: translate(-50%, -50%);
-  box-shadow: 0 0 16px rgba(255, 138, 0, 0.55);
-  pointer-events: none;
-  animation: cf-shockwave-expand 1.05s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-@keyframes cf-beam-fade-in {
-  0% { opacity: 0; transform: translateX(-50%) scaleY(0.85); }
-  50% { opacity: 0.85; }
-  100% { opacity: 0.65; transform: translateX(-50%) scaleY(1); }
-}
-
-@keyframes cf-halo-bloom {
-  0% { opacity: 0; transform: scale(0.72); }
-  55% { opacity: 0.9; transform: scale(1.06); }
-  100% { opacity: 0.68; transform: scale(1); }
-}
-
-@keyframes cf-anamorphic-sweep {
-  0% { opacity: 0; transform: translateY(-50%) translateX(-28%) scaleX(0.25); }
-  35% { opacity: 1; transform: translateY(-50%) translateX(0%) scaleX(1.05); }
-  100% { opacity: 0; transform: translateY(-50%) translateX(24%) scaleX(0.45); }
-}
-
-@keyframes cf-wordmark-glide {
-  0% { opacity: 0; transform: translateY(18px) scale(0.96); }
-  100% { opacity: 1; transform: translateY(0) scale(1); }
-}
-
-@keyframes cf-shockwave-expand {
-  0% { width: 18px; height: 18px; opacity: 0.9; border-width: 2.5px; }
-  100% { width: 112px; height: 112px; opacity: 0; border-width: 0.5px; }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .cf-projector-beam,
-  .play-intro .cf-splash-halo,
-  .play-intro .cf-splash-flare,
-  .play-intro .cf-wordmark,
-  .cf-shockwave {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-  }
-
   .cf-splash-screen {
     transition-duration: 0.01ms;
   }

@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { cineflickApi } from '../api/cineflickApi.js'
 import ContentRow from '../components/ContentRow.jsx'
-import GenrePills from '../components/GenrePills.jsx'
 import HeroBanner from '../components/HeroBanner.jsx'
 import Icon from '../components/Icon.jsx'
 import MediaCard from '../components/MediaCard.jsx'
@@ -26,9 +25,54 @@ const LANGUAGE_SUBTITLES = {
   Malayalam: 'മലയാളം',
   Bengali: 'বাংলা',
   Marathi: 'मराठी',
+  Punjabi: 'ਪੰਜਾਬੀ',
+  Gujarati: 'ગુજરાતી',
   Korean: '한국어',
   Japanese: '日本語',
   Spanish: 'Español',
+}
+
+const LANGUAGE_FEATURED_PEOPLE = {
+  Hindi: {
+    name: 'Shah Rukh Khan',
+    image: 'https://upload.wikimedia.org/wikipedia/commons/c/c1/Shah_Rukh_Khan_in_2023_%281%29.jpg',
+    credit: 'Bollywood Hungama',
+    license: 'CC BY 3.0',
+    licenseUrl: 'https://creativecommons.org/licenses/by/3.0/',
+    source: 'https://commons.wikimedia.org/wiki/File:Shah_Rukh_Khan_in_2023_(1).jpg',
+  },
+  Kannada: {
+    name: 'Yash',
+    image: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/0/04/Yash_Kannada_actor.jpg/500px-Yash_Kannada_actor.jpg',
+    credit: 'Bollywood Hungama',
+    license: 'CC BY 3.0',
+    licenseUrl: 'https://creativecommons.org/licenses/by/3.0/',
+    source: 'https://commons.wikimedia.org/wiki/File:Yash_Kannada_actor.jpg',
+  },
+  Tamil: {
+    name: 'Rajinikanth',
+    image: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/9/9a/Rajinikanth_at_Inauguration_of_MGR_Statue_%28cropped%29.jpg/500px-Rajinikanth_at_Inauguration_of_MGR_Statue_%28cropped%29.jpg',
+    credit: 'Dani Charles, Silverscreen Media',
+    license: 'CC BY-SA 3.0',
+    licenseUrl: 'https://creativecommons.org/licenses/by-sa/3.0/',
+    source: 'https://commons.wikimedia.org/wiki/File:Rajinikanth_at_Inauguration_of_MGR_Statue_(cropped).jpg',
+  },
+  Punjabi: {
+    name: 'Diljit Dosanjh',
+    image: 'https://upload.wikimedia.org/wikipedia/commons/1/12/Diljit_Dosanjh_at_Colors_Golden_Petal_Awards.jpg',
+    credit: 'Bollywood Hungama',
+    license: 'CC BY 3.0',
+    licenseUrl: 'https://creativecommons.org/licenses/by/3.0/',
+    source: 'https://commons.wikimedia.org/wiki/File:Diljit_Dosanjh_at_Colors_Golden_Petal_Awards.jpg',
+  },
+  Gujarati: {
+    name: 'Pratik Gandhi',
+    image: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/3/3d/Pratik_Gandhi_%2724.jpg/500px-Pratik_Gandhi_%2724.jpg',
+    credit: 'Vandana Mindworkz',
+    license: 'CC0',
+    licenseUrl: 'https://creativecommons.org/publicdomain/zero/1.0/',
+    source: 'https://commons.wikimedia.org/wiki/File:Pratik_Gandhi_%2724.jpg',
+  },
 }
 
 function getEffectiveTopScore(media, userRatings) {
@@ -139,6 +183,29 @@ function HomePage({
     return Array.from(counts.entries())
       .sort((a, b) => b[1] - a[1])
       .map(([lang]) => lang)
+  }, [topRatedPool])
+
+  const languageTiles = useMemo(
+    () => [...new Set([...availableLanguages, ...Object.keys(LANGUAGE_FEATURED_PEOPLE)])],
+    [availableLanguages],
+  )
+
+  const languageArtworks = useMemo(() => {
+    const artworkByLanguage = new Map()
+    const popularTitles = [...topRatedPool].sort(
+      (a, b) => (Number(b.rating) || 0) - (Number(a.rating) || 0),
+    )
+    for (const media of popularTitles) {
+      const image = media.backdropUrl || media.image
+      if (!image || !Array.isArray(media.languages)) continue
+      for (const language of media.languages) {
+        const label = String(language || '').trim()
+        if (label && !artworkByLanguage.has(label)) {
+          artworkByLanguage.set(label, { image, title: media.title })
+        }
+      }
+    }
+    return artworkByLanguage
   }, [topRatedPool])
 
   const activeGenreItems = useMemo(() => {
@@ -260,32 +327,38 @@ function HomePage({
       />
 
       {/* Overlapping Content Shelves Container that glides over the sticky Hero */}
-      <div className="relative z-20 -mt-16 bg-gradient-to-b from-transparent via-[#0f1014]/95 to-[#0f1014] pt-4">
-        <div className="bg-[#0f1014] px-4 sm:px-8 lg:pl-[112px] lg:pr-10">
+      <div className="relative z-20 -mt-16 pt-4">
         {continueWatching.length > 0 && (
-          <ContentRow
-            items={continueWatching}
-            onSeeAll={onSeeAll ? () => onSeeAll('Watch History') : undefined}
-            seeAllLabel="View All"
-            title="Continue Watching"
-            variant="landscape"
-            {...sharedRowProps}
-            onSelect={onPlay || onSelect}
-          />
+          <div className="bg-[#16181f] px-4 sm:px-8 lg:pl-4 lg:pr-10">
+            <ContentRow
+              items={continueWatching}
+              onSeeAll={onSeeAll ? () => onSeeAll('Watch History') : undefined}
+              seeAllLabel="View All"
+              title="Continue Watching"
+              variant="landscape"
+              {...sharedRowProps}
+              onSelect={onPlay || onSelect}
+            />
+          </div>
         )}
 
         {latestReleases.length > 0 && (
-          <ContentRow
-            items={latestReleases}
-            onSeeAll={onSeeAll ? () => onSeeAll('Movies') : undefined}
-            seeAllLabel="View All"
-            title="Latest Releases"
-            {...sharedRowProps}
-          />
+          <div className="bg-[#16181f] sm:px-8 lg:pl-4 lg:pr-10">
+            <ContentRow
+              items={latestReleases}
+              onSeeAll={onSeeAll ? () => onSeeAll('Movies') : undefined}
+              seeAllLabel="View All"
+              title="Latest Releases"
+              noBottomMargin
+              {...sharedRowProps}
+            />
+          </div>
         )}
 
+        <div className="bg-[#16181f] px-4 sm:px-8 lg:pl-4 lg:pr-10">
+
         {topTenMovies.length > 0 && (
-          <section aria-labelledby="top-ten-heading" className="group/topten relative mb-10">
+          <section aria-labelledby="top-ten-heading" className="group/topten relative mb-10 pt-4">
             <div className="mb-3.5 flex items-center justify-between gap-4">
               <h2 className="text-[18px] font-bold tracking-tight text-white sm:text-[21px]" id="top-ten-heading">
                 Top 10 Today
@@ -307,7 +380,7 @@ function HomePage({
 
             <div
               aria-label="Top 10 titles"
-              className="hotstar-scroll-hide -my-4 flex snap-x snap-proximity gap-3 overflow-x-auto scroll-smooth py-5"
+              className="hotstar-scroll-hide -my-4 flex snap-x snap-proximity gap-4 overflow-x-auto overflow-y-hidden scroll-smooth py-5 sm:gap-5"
               ref={topTenRef}
               tabIndex={0}
             >
@@ -316,7 +389,7 @@ function HomePage({
                 return (
                   <button
                     aria-label={`Number ${index + 1}: ${media.title}`}
-                    className="group relative h-[225px] w-[200px] shrink-0 snap-start overflow-visible text-left sm:h-[250px] sm:w-[228px]"
+                    className="group relative h-[260px] w-[240px] shrink-0 snap-start overflow-visible text-left sm:h-[280px] sm:w-[260px]"
                     key={media.id}
                     onClick={() => onSelect(media)}
                     type="button"
@@ -325,8 +398,8 @@ function HomePage({
                       aria-hidden="true"
                       className={`absolute bottom-[-16px] z-0 select-none font-black leading-none text-transparent drop-shadow-[0_6px_16px_rgba(0,0,0,0.95)] [-webkit-text-stroke:2px_#64748b] transition-colors group-hover:[-webkit-text-stroke-color:#ef4444] ${
                         index === 9
-                          ? 'left-[-4px] text-[120px] tracking-[-0.16em] sm:text-[134px]'
-                          : 'left-0 text-[142px] tracking-[-0.12em] sm:text-[156px]'
+                          ? 'left-[-4px] text-[130px] tracking-[-0.16em] sm:text-[140px]'
+                          : 'left-0 text-[156px] tracking-[-0.12em] sm:text-[170px]'
                       }`}
                     >
                       {index + 1}
@@ -334,12 +407,12 @@ function HomePage({
                     {media.image ? (
                       <img
                         alt={media.title}
-                        className="absolute right-2 top-1 z-10 h-[196px] w-[134px] rounded-xl object-cover shadow-2xl shadow-black/70 transition duration-300 group-hover:-translate-y-1.5 group-hover:scale-[1.06] sm:right-3 sm:h-[222px] sm:w-[152px]"
+                        className="absolute right-2 top-1 z-10 h-[230px] w-[160px] rounded-xl object-cover shadow-2xl shadow-black/70 transition duration-300 group-hover:-translate-y-1.5 group-hover:scale-[1.06] sm:right-3 sm:h-[250px] sm:w-[176px]"
                         loading="lazy"
                         src={media.image}
                       />
                     ) : (
-                      <div className="absolute right-2 top-1 z-10 flex h-[196px] w-[134px] items-center justify-center rounded-xl bg-[#16181f] px-2 text-center text-[11px] font-bold text-slate-200 sm:right-3 sm:h-[222px] sm:w-[152px]">
+                      <div className="absolute right-2 top-1 z-10 flex h-[230px] w-[160px] items-center justify-center rounded-xl bg-[#16181f] px-2 text-center text-[11px] font-bold text-slate-200 sm:right-3 sm:h-[250px] sm:w-[176px]">
                         {media.title}
                       </div>
                     )}
@@ -394,9 +467,9 @@ function HomePage({
           />
         )}
 
-        {/* JioHotstar Categories Hub: Popular Languages, Popular Genres & Filter Pills */}
+        {/* JioHotstar Categories Hub: Popular Languages and Popular Genres */}
         <section className="mb-10 pt-2" id="home-categories">
-          {availableLanguages.length > 0 && (
+          {languageTiles.length > 0 && (
             <div className="mb-8">
               <div className="mb-3 flex items-center justify-between gap-4">
                 <h2 className="text-[18px] font-bold tracking-tight text-white sm:text-[21px]">
@@ -420,26 +493,63 @@ function HomePage({
                 className="hotstar-scroll-hide flex snap-x snap-proximity gap-3 overflow-x-auto pb-2"
                 ref={languagesRef}
               >
-                {availableLanguages.map((lang) => {
+                {languageTiles.map((lang) => {
                   const selected = activeLanguage === lang
+                  const featuredPerson = LANGUAGE_FEATURED_PEOPLE[lang]
+                  const image = featuredPerson?.image || languageArtworks.get(lang)?.image
                   return (
-                    <button
-                      className={`group relative flex h-24 w-[176px] shrink-0 snap-start flex-col justify-end overflow-hidden rounded-xl border p-3.5 text-left transition-all duration-300 hover:-translate-y-0.5 sm:h-28 sm:w-[200px] ${
-                        selected
-                          ? 'border-[#ef4444]/70 bg-gradient-to-br from-[#7f1d1d]/70 via-[#1b1f2a] to-[#0f1014] shadow-lg shadow-red-950/40'
-                          : 'border-white/[0.08] bg-gradient-to-br from-[#1b1f2a] via-[#16181f] to-[#0f1014] hover:border-white/25'
-                      }`}
+                    <div
+                      className="group relative h-24 w-[176px] shrink-0 snap-start overflow-hidden rounded-xl transition-transform duration-300 hover:-translate-y-0.5 sm:h-28 sm:w-[200px]"
                       key={lang}
-                      onClick={() => setActiveLanguage(selected ? 'All' : lang)}
-                      type="button"
                     >
-                      <span className="text-[11px] font-semibold text-slate-400">
-                        {LANGUAGE_SUBTITLES[lang] || 'Audio'}
-                      </span>
-                      <span className="mt-0.5 text-base font-extrabold tracking-tight text-white group-hover:text-white">
-                        {lang}
-                      </span>
-                    </button>
+                      {image && (
+                        <img
+                          alt=""
+                          className="absolute inset-0 h-full w-full object-cover object-[center_28%] transition-transform duration-500 group-hover:scale-105"
+                          loading="lazy"
+                          src={image}
+                        />
+                      )}
+                      <span
+                        aria-hidden="true"
+                        className="absolute inset-0 z-0 bg-gradient-to-t from-[#0f1014]/95 via-[#0f1014]/55 to-[#0f1014]/10"
+                      />
+                      <button
+                        aria-label={`Filter by ${lang}`}
+                        aria-pressed={selected}
+                        className={`absolute inset-0 z-10 flex flex-col justify-end rounded-xl border p-3.5 text-left transition-all duration-300 ${
+                          selected
+                            ? 'border-[#ef4444]/70 shadow-lg shadow-red-950/40'
+                            : 'border-white/[0.08] hover:border-white/25'
+                        }`}
+                        onClick={() => setActiveLanguage(selected ? 'All' : lang)}
+                        type="button"
+                      >
+                        <span className="text-[11px] font-semibold text-slate-300">
+                          {LANGUAGE_SUBTITLES[lang] || 'Audio'}
+                        </span>
+                        <span className="mt-0.5 text-base font-extrabold tracking-tight text-white">
+                          {lang}
+                        </span>
+                        {featuredPerson && (
+                          <span className="mt-0.5 truncate text-[9px] font-medium text-slate-300">
+                            {featuredPerson.name}
+                          </span>
+                        )}
+                      </button>
+                      {featuredPerson && (
+                        <a
+                          aria-label={`Photo credit for ${featuredPerson.name}: ${featuredPerson.credit}, ${featuredPerson.license}`}
+                          className="absolute right-1.5 top-1.5 z-20 max-w-[90%] truncate rounded bg-black/75 px-1.5 py-1 text-[8px] font-medium text-white/90 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+                          href={featuredPerson.source}
+                          rel="noreferrer"
+                          target="_blank"
+                          title={`${featuredPerson.credit} · ${featuredPerson.license}`}
+                        >
+                          {featuredPerson.credit} · {featuredPerson.license}
+                        </a>
+                      )}
+                    </div>
                   )
                 })}
               </div>
@@ -492,46 +602,6 @@ function HomePage({
             </div>
           </div>
 
-          <div className="flex flex-col gap-2.5">
-            <div className="flex items-center justify-between gap-3">
-              <div className="min-w-0 flex-1">
-                <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.18em] text-slate-400">
-                  Filter by genre &amp; language
-                </p>
-                <GenrePills active={activeGenre} onChange={setActiveGenre} />
-              </div>
-              {isFiltered && (
-                <button
-                  className="shrink-0 self-end pb-1 text-xs font-semibold text-[#38bdf8] transition hover:text-white"
-                  onClick={() => {
-                    setActiveGenre('All')
-                    setActiveLanguage('All')
-                  }}
-                  type="button"
-                >
-                  Reset
-                </button>
-              )}
-            </div>
-            {availableLanguages.length > 1 && (
-              <div className="hotstar-scroll-hide flex items-center gap-2 overflow-x-auto pb-1">
-                {['All', ...availableLanguages].map((lang) => (
-                  <button
-                    className={`shrink-0 rounded-full border px-3.5 py-1 text-[11px] font-semibold transition ${
-                      activeLanguage === lang
-                        ? 'border-[#f87171]/60 bg-[#ef4444]/30 text-[#fecaca]'
-                        : 'border-white/[0.08] bg-white/[0.04] text-slate-400 hover:border-white/25 hover:text-white'
-                    }`}
-                    key={lang}
-                    onClick={() => setActiveLanguage(lang)}
-                    type="button"
-                  >
-                    {lang === 'All' ? 'All Languages' : lang}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
         </section>
 
         {isFiltered && (

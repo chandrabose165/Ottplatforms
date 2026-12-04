@@ -3,7 +3,7 @@ import { cineflickApi } from '../api/cineflickApi.js'
 
 const defaultGenres = ['All', 'Action', 'Romance', 'Horror', 'Drama', 'Sci-fi', 'Documentary', 'Thriller']
 
-function GenrePills({ active, onChange }) {
+function GenrePills({ active, onChange, lightTheme = false }) {
   const [genres, setGenres] = useState(defaultGenres)
 
   useEffect(() => {
@@ -27,7 +27,9 @@ function GenrePills({ active, onChange }) {
           className={`shrink-0 rounded-full border px-4 py-1.5 text-xs font-semibold transition ${
             active === genre
               ? 'border-[#f87171]/60 bg-gradient-to-r from-[#ef4444] to-[#dc2626] text-white shadow-md shadow-[#ef4444]/25'
-              : 'border-white/[0.1] bg-white/[0.06] text-slate-300 hover:border-white/25 hover:bg-white/[0.12] hover:text-white'
+              : lightTheme
+                ? 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900'
+                : 'border-white/[0.1] bg-white/[0.06] text-slate-300 hover:border-white/25 hover:bg-white/[0.12] hover:text-white'
           }`}
           type="button"
         >

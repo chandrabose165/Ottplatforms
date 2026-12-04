@@ -1,5 +1,5 @@
 import Hls from 'hls.js'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import Icon from './Icon.jsx'
 
 const HERO_SLIDE_INTERVAL_MS = 4000
@@ -9,10 +9,15 @@ function isHlsStream(url) {
   return String(url).toLowerCase().split('?')[0].endsWith('.m3u8')
 }
 
-function HeroVideoBackdrop({ media, posterUrl, muted }) {
+function HeroVideoBackdrop({ media, posterUrl, muted, isVisible }) {
   const previewUrl = media?.trailerUrl || media?.previewUrl || ''
   const videoRef = useRef(null)
+  const isVisibleRef = useRef(isVisible)
   const [playbackState, setPlaybackState] = useState('loading') // loading | playing | error
+
+  useLayoutEffect(() => {
+    isVisibleRef.current = isVisible
+  }, [isVisible])
 
   useEffect(() => {
     const video = videoRef.current
@@ -31,7 +36,7 @@ function HeroVideoBackdrop({ media, posterUrl, muted }) {
         hls.loadSource(previewUrl)
         hls.attachMedia(video)
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
-          if (!cancelled) {
+          if (!cancelled && isVisibleRef.current) {
             video.play().catch(() => {})
           }
         })
@@ -43,7 +48,7 @@ function HeroVideoBackdrop({ media, posterUrl, muted }) {
         })
       } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
         video.src = previewUrl
-        video.play().catch(() => {})
+        if (isVisibleRef.current) video.play().catch(() => {})
       } else {
         queueMicrotask(() => {
           if (!cancelled) setPlaybackState('error')
@@ -51,7 +56,7 @@ function HeroVideoBackdrop({ media, posterUrl, muted }) {
       }
     } else {
       video.src = previewUrl
-      video.play().catch(() => {})
+      if (isVisibleRef.current) video.play().catch(() => {})
     }
 
     return () => {
@@ -70,11 +75,21 @@ function HeroVideoBackdrop({ media, posterUrl, muted }) {
   useEffect(() => {
     const video = videoRef.current
     if (!video) return
+    if (isVisible) {
+      video.play().catch(() => {})
+    } else {
+      video.pause()
+    }
+  }, [isVisible])
+
+  useEffect(() => {
+    const video = videoRef.current
+    if (!video) return
     video.muted = muted
   }, [muted])
 
   return (
-    <div className="absolute inset-0 -z-20 overflow-hidden bg-[#0f1014]">
+    <div className="fixed inset-x-0 top-0 -z-20 h-[76vh] min-h-[540px] max-h-[900px] overflow-hidden bg-[#0f1014] sm:h-[82vh] lg:h-[88vh]">
       {posterUrl ? (
         <img
           alt=""
@@ -88,18 +103,21 @@ function HeroVideoBackdrop({ media, posterUrl, muted }) {
       {previewUrl && playbackState !== 'error' && (
         <video
           aria-hidden="true"
-          autoPlay
+          autoPlay={isVisible}
           className={`absolute inset-0 h-full w-full object-cover object-center transition-opacity duration-700 ${
             playbackState === 'playing' ? 'opacity-100' : 'opacity-0'
           }`}
           loop
           muted={muted}
+          onPlay={(e) => {
+            if (!isVisibleRef.current) e.currentTarget.pause()
+          }}
           onCanPlay={() => {
-            videoRef.current?.play().catch(() => {})
+            if (isVisibleRef.current) videoRef.current?.play().catch(() => {})
           }}
           onEnded={(e) => {
             e.currentTarget.currentTime = 0
-            e.currentTarget.play().catch(() => {})
+            if (isVisibleRef.current) e.currentTarget.play().catch(() => {})
           }}
           onError={() => setPlaybackState('error')}
           onPlaying={() => setPlaybackState('playing')}
@@ -124,10 +142,18 @@ function HeroVideoBackdrop({ media, posterUrl, muted }) {
 function HeroBanner({ slides = [], favorites = [], onPlay, onFavorite, onSelect }) {
   const [activeIndex, setActiveIndex] = useState(0)
   const [paused, setPaused] = useState(false)
+  const [isHeroAtTop, setIsHeroAtTop] = useState(() => window.scrollY <= 1)
   const [muted, setMuted] = useState(true)
   const thumbnailStripRef = useRef(null)
 
   const safeIndex = slides.length > 0 ? activeIndex % slides.length : 0
+
+  useEffect(() => {
+    const updateHeroScrollState = () => setIsHeroAtTop(window.scrollY <= 1)
+    window.addEventListener('scroll', updateHeroScrollState, { passive: true })
+    updateHeroScrollState()
+    return () => window.removeEventListener('scroll', updateHeroScrollState)
+  }, [])
 
   useEffect(() => {
     const strip = thumbnailStripRef.current
@@ -150,16 +176,16 @@ function HeroBanner({ slides = [], favorites = [], onPlay, onFavorite, onSelect 
   }, [safeIndex, slides.length])
 
   useEffect(() => {
-    if (paused || slides.length <= 1) return undefined
+    if (paused || !isHeroAtTop || slides.length <= 1) return undefined
     const timer = window.setTimeout(() => {
       setActiveIndex((prev) => (prev + 1) % slides.length)
     }, HERO_SLIDE_INTERVAL_MS)
     return () => window.clearTimeout(timer)
-  }, [paused, safeIndex, slides.length])
+  }, [isHeroAtTop, paused, safeIndex, slides.length])
 
   if (!slides || slides.length === 0) {
     return (
-      <section className="flex min-h-[60vh] w-full flex-col items-center justify-center bg-gradient-to-b from-[#141a29] to-[#0f1014] px-6 py-24 text-center lg:pl-[84px]">
+      <section className="flex min-h-[60vh] w-full flex-col items-center justify-center bg-gradient-to-b from-[#141a29] to-[#0f1014] px-6 py-24 text-center lg:pl-3">
         <p className="text-[11px] font-bold uppercase tracking-[0.26em] text-[#38bdf8]">Cineflick</p>
         <h1 className="mt-2 text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
           Stream Stories That Move You
@@ -182,7 +208,7 @@ function HeroBanner({ slides = [], favorites = [], onPlay, onFavorite, onSelect 
     <section
       aria-label="Featured titles"
       aria-roledescription="carousel"
-      className="group/hero sticky top-0 z-0 h-[76vh] min-h-[540px] max-h-[900px] w-full overflow-hidden bg-[#0f1014] sm:h-[82vh] lg:h-[88vh]"
+      className="group/hero relative z-0 h-[76vh] min-h-[540px] max-h-[900px] w-full bg-[#0f1014] sm:h-[82vh] lg:h-[88vh]"
       onBlurCapture={() => setPaused(false)}
       onFocusCapture={() => setPaused(true)}
       onMouseEnter={() => setPaused(true)}
@@ -211,12 +237,13 @@ function HeroBanner({ slides = [], favorites = [], onPlay, onFavorite, onSelect 
             {isActive ? (
               <HeroVideoBackdrop
                 key={`${media.id}-${media.trailerUrl || media.previewUrl || 'img'}`}
+                isVisible={isHeroAtTop}
                 media={media}
                 muted={muted}
                 posterUrl={posterImage}
               />
             ) : (
-              <div className="absolute inset-0 -z-20 bg-[#0f1014]">
+              <div className="fixed inset-x-0 top-0 -z-20 h-[76vh] min-h-[540px] max-h-[900px] overflow-hidden bg-[#0f1014] sm:h-[82vh] lg:h-[88vh]">
                 {posterImage && (
                   <img
                     alt=""
@@ -258,7 +285,7 @@ function HeroBanner({ slides = [], favorites = [], onPlay, onFavorite, onSelect 
               className="absolute inset-x-0 top-0 -z-10 h-28 bg-gradient-to-b from-[#0f1014]/70 to-transparent"
             />
 
-            <div className="w-full max-w-[660px] px-5 pb-28 pt-24 sm:px-10 sm:pb-32 lg:pb-36 lg:pl-[112px] lg:pr-8">
+            <div className="w-full max-w-[660px] px-5 pb-28 pt-24 sm:px-10 sm:pb-32 lg:pb-36 lg:pl-4 lg:pr-8">
               <div className="mb-3 flex flex-wrap items-center gap-2">
                 {isPremium && (
                   <span className="inline-flex items-center gap-1 rounded bg-gradient-to-r from-amber-300 to-amber-500 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-[0.14em] text-slate-950 shadow">
@@ -387,7 +414,7 @@ function HeroBanner({ slides = [], favorites = [], onPlay, onFavorite, onSelect 
         <>
           <button
             aria-label="Previous featured title"
-            className="absolute left-3 top-1/2 z-20 hidden h-11 w-11 -translate-y-1/2 place-items-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-md transition hover:bg-black/80 group-hover/hero:opacity-100 lg:left-[104px] md:grid"
+            className="absolute left-3 top-1/2 z-20 hidden h-11 w-11 -translate-y-1/2 place-items-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-md transition hover:bg-black/80 group-hover/hero:opacity-100 lg:left-2 md:grid"
             onClick={() => stepSlide(-1)}
             type="button"
           >
@@ -405,7 +432,7 @@ function HeroBanner({ slides = [], favorites = [], onPlay, onFavorite, onSelect 
       )}
 
       {/* Bottom Controls: Pagination Dots, Audio Toggle & Hotstar Mini Preview Strip */}
-      <div className="pointer-events-none absolute inset-x-5 bottom-20 z-20 flex items-end justify-between gap-4 sm:inset-x-10 lg:bottom-24 lg:left-[112px] lg:right-10">
+      <div className="pointer-events-none absolute inset-x-5 bottom-20 z-20 flex items-end justify-between gap-4 sm:inset-x-10 lg:bottom-24 lg:left-4 lg:right-10">
         <div className="pointer-events-auto flex items-center gap-2 pb-1">
           {slides.map((media, index) => (
             <button

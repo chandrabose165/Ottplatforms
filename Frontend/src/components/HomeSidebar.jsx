@@ -60,7 +60,7 @@ function HomeSidebar({
       {/* Desktop / Laptop Borderless Fixed JioHotstar Left Sidebar */}
       <aside
         aria-label="Primary OTT navigation"
-        className={`fixed bottom-0 left-0 top-0 z-40 hidden flex-col justify-between py-5 transition-all duration-300 lg:flex ${
+        className={`sidebar fixed bottom-0 left-0 top-0 z-40 hidden flex-col justify-between py-5 transition-all duration-300 lg:flex ${
           hovered
             ? 'cf-sidebar-expanded'
             : 'cf-sidebar-collapsed'
@@ -72,16 +72,16 @@ function HomeSidebar({
         }}
       >
         {/* Top Brand + Upgrade Pill */}
-        <div className="cf-sidebar-header px-4">
+        <div className="cf-sidebar-header px-2">
           <button
-            aria-label="Cineflick Home"
-            className="cf-sidebar-brand flex w-full items-center gap-3 rounded-xl px-2 py-1 text-left transition hover:opacity-95"
+            aria-label="Zineflix Home"
+            className="cf-sidebar-brand flex w-full items-center gap-3 rounded-xl px-1 py-1 text-left transition hover:opacity-95"
             onClick={() => onSelectItem('Home')}
             type="button"
           >
             <BrandLogo
               className={`h-9 shrink-0 transition-all duration-200 ${
-                hovered ? 'w-[144px] object-contain' : 'w-9 rounded-lg object-cover object-left'
+                hovered ? 'w-[144px] object-contain' : 'w-12 object-contain'
               }`}
             />
           </button>

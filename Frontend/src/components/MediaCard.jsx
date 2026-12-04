@@ -1,5 +1,8 @@
-import { useState } from 'react'
+import Hls from 'hls.js'
+import { useEffect, useRef, useState } from 'react'
 import Icon from './Icon.jsx'
+
+const POSTER_PREVIEW_HOVER_DELAY_MS = 1000
 
 function formatRemainingDuration(durationText, progress) {
   if (!durationText || !Number.isFinite(progress) || progress <= 0 || progress >= 100) return ''
@@ -33,13 +36,57 @@ function MediaCard({
   fluid = false,
 }) {
   const [failedSrc, setFailedSrc] = useState(null)
+  const [previewActive, setPreviewActive] = useState(false)
+  const previewRef = useRef(null)
+  const previewHoverTimerRef = useRef(null)
   const isLandscape = variant === 'landscape'
   const artworkSrc = isLandscape ? (media?.backdropUrl || media?.image) : media?.image
+  const previewUrl = media?.trailerUrl || media?.previewUrl || ''
   const imageFailed = !artworkSrc || failedSrc === artworkSrc
   const progressValue = Math.max(0, Math.min(100, Math.round(Number(media?.progress) || 0)))
   const isPremium = media?.accessTier === 'PREMIUM' || media?.subscriptionRequired
   const qualityBadge = media?.originalResolution || (media?.hlsAvailable ? 'HD' : '')
   const remainingLabel = isLandscape ? formatRemainingDuration(media?.duration, progressValue) : ''
+
+  useEffect(() => () => {
+    if (previewHoverTimerRef.current !== null) {
+      window.clearTimeout(previewHoverTimerRef.current)
+    }
+  }, [])
+
+  useEffect(() => {
+    const video = previewRef.current
+    if (!previewActive || isLandscape || !previewUrl || !video) return undefined
+
+    let hls = null
+    let cancelled = false
+    const isHls = String(previewUrl).toLowerCase().split('?')[0].endsWith('.m3u8')
+
+    if (isHls && Hls.isSupported()) {
+      hls = new Hls({ enableWorker: true, lowLatencyMode: false, maxBufferLength: 8 })
+      hls.loadSource(previewUrl)
+      hls.attachMedia(video)
+      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        if (!cancelled) video.play().catch(() => {})
+      })
+      hls.on(Hls.Events.ERROR, (_event, data) => {
+        if (!cancelled && data?.fatal) setPreviewActive(false)
+      })
+    } else if (isHls && !video.canPlayType('application/vnd.apple.mpegurl')) {
+      setPreviewActive(false)
+    } else {
+      video.src = previewUrl
+      video.play().catch(() => {})
+    }
+
+    return () => {
+      cancelled = true
+      hls?.destroy()
+      video.pause()
+      video.removeAttribute('src')
+      video.load()
+    }
+  }, [isLandscape, previewActive, previewUrl])
 
   if (isLandscape) {
     return (
@@ -139,6 +186,20 @@ function MediaCard({
             ? 'w-[148px] shrink-0 snap-start sm:w-[176px] lg:w-[194px] xl:w-[204px]'
             : 'w-[152px] shrink-0 snap-start sm:w-[176px] lg:w-[190px]'
       }`}
+      onMouseEnter={() => {
+        if (!previewUrl || previewActive || previewHoverTimerRef.current !== null) return
+        previewHoverTimerRef.current = window.setTimeout(() => {
+          previewHoverTimerRef.current = null
+          setPreviewActive(true)
+        }, POSTER_PREVIEW_HOVER_DELAY_MS)
+      }}
+      onMouseLeave={() => {
+        if (previewHoverTimerRef.current !== null) {
+          window.clearTimeout(previewHoverTimerRef.current)
+          previewHoverTimerRef.current = null
+        }
+        setPreviewActive(false)
+      }}
     >
       <div
         className={`relative aspect-[2/3] overflow-hidden rounded-xl bg-[#16181f] transition-all duration-300 ${
@@ -167,14 +228,29 @@ function MediaCard({
           />
         )}
 
+        {previewActive && previewUrl && (
+          <video
+            aria-label={`${media.title} trailer preview`}
+            autoPlay
+            className="pointer-events-none absolute inset-0 z-10 h-full w-full object-cover"
+            muted
+            onEnded={() => setPreviewActive(false)}
+            onError={() => setPreviewActive(false)}
+            playsInline
+            poster={artworkSrc || undefined}
+            preload="metadata"
+            ref={previewRef}
+          />
+        )}
+
         {/* JioHotstar gradient reveal on hover */}
         <div
           aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-t from-[#0f1014] via-[#0f1014]/75 to-transparent opacity-0 transition-opacity duration-300 group-hover:opacity-100"
+          className="absolute inset-0 z-20 bg-gradient-to-t from-[#0f1014] via-[#0f1014]/75 to-transparent opacity-0 transition-opacity duration-300 group-hover:opacity-100"
         />
 
         {/* Hover Controls & Rich JioHotstar Card Details */}
-        <div className="absolute inset-0 flex flex-col justify-end p-3 opacity-0 transition-opacity duration-300 group-hover:opacity-100">
+        <div className="absolute inset-0 z-30 flex flex-col justify-end p-3 opacity-0 transition-opacity duration-300 group-hover:opacity-100">
           <div className="mb-2 flex items-center gap-1.5">
             <button
               className="flex h-8 flex-1 items-center justify-center gap-1 rounded-md bg-white px-2.5 text-[11px] font-bold text-[#0f1014] shadow transition hover:bg-[#ef4444] hover:text-white active:scale-95"
@@ -210,9 +286,16 @@ function MediaCard({
           </div>
 
           {ottStyle && (
-            <p className="line-clamp-1 text-xs font-bold text-white drop-shadow">
+            <button
+              className="line-clamp-1 text-left text-xs font-bold text-white drop-shadow"
+              onClick={(event) => {
+                event.stopPropagation()
+                onSelect?.()
+              }}
+              type="button"
+            >
               {media.title}
-            </p>
+            </button>
           )}
           <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] font-semibold text-slate-200/90">
             {media.year && <span>{media.year}</span>}
@@ -243,7 +326,7 @@ function MediaCard({
         </div>
 
         {/* Top Badges */}
-        <div className="absolute left-2 top-2 flex flex-col gap-1">
+        <div className="absolute left-2 top-2 z-40 flex flex-col gap-1">
           {isPremium && (
             <span className="inline-flex items-center gap-0.5 rounded bg-gradient-to-r from-amber-300 to-amber-500 px-1.5 py-0.5 text-[8px] font-extrabold uppercase tracking-wider text-slate-950 shadow">
               <Icon className="h-2.5 w-2.5 text-slate-950" name="crown" />
@@ -259,7 +342,7 @@ function MediaCard({
 
         {/* Progress bar */}
         {progressValue > 0 && (
-          <div className="absolute inset-x-0 bottom-0 h-1 bg-white/25">
+          <div className="absolute inset-x-0 bottom-0 z-40 h-1 bg-white/25">
             <div
               className="h-full bg-gradient-to-r from-[#095ae5] to-[#38bdf8]"
               style={{ width: `${progressValue}%` }}

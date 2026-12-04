@@ -1,4 +1,4 @@
-                                                                      import { useRef } from 'react'
+import { useRef } from 'react'
 import Icon from './Icon.jsx'
 import MediaCard from './MediaCard.jsx'
 
@@ -17,23 +17,18 @@ function ContentRow({
   variant = 'portrait',
   hideEmoji = false,
   ottStyle = false,
+  noBottomMargin = false,
 }) {
   const rowRef = useRef(null)
 
   function scrollRow(direction) {
     const row = rowRef.current
     if (!row) return
-    const firstCard = row.firstElementChild
-    if (!firstCard) return
-    const gap = Number.parseFloat(window.getComputedStyle(row).columnGap) || 0
-    row.scrollBy({
-      left: direction * (firstCard.getBoundingClientRect().width + gap),
-      behavior: 'smooth',
-    })
+    row.scrollBy({ left: direction * Math.max(row.clientWidth * 0.8, 240), behavior: 'smooth' })
   }
 
   return (
-    <section className={`group/row ${ottStyle ? 'mb-8 sm:mb-10' : 'mb-10'}`}>
+    <section className={`group/row ${noBottomMargin ? '' : ottStyle ? 'mb-8 sm:mb-10' : 'mb-10'}`}>
       {/* Row header */}
       <div className="mb-3 flex items-end justify-between gap-4">
         <div>

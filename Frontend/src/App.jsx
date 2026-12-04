@@ -546,7 +546,7 @@ export default function App() {
   if (!loggedIn && !showAuth) {
     const guestIsSearch = homeSearchOpen || Boolean(search.trim() || hasActiveFilters)
     return (
-      <div className="min-h-screen bg-[#0f1014] text-white">
+      <div className="app-container min-h-screen bg-[#0f1014] text-white">
         <HomeSidebar
           activeSection={guestIsSearch ? 'Search' : homeSidebarSection}
           loggedIn={false}
@@ -590,7 +590,7 @@ export default function App() {
             Start Free
           </button>
         </div>
-        <main className={guestIsSearch ? 'app-page-content w-full px-4 pb-28 sm:px-8 lg:pb-16' : 'w-full pb-28 lg:pb-16'}>
+        <main className={guestIsSearch ? 'app-page-content w-full px-4 pb-28 sm:px-8 lg:pb-16' : 'main-content pb-28 lg:pb-16'}>
           {guestIsSearch ? (
             <SearchResultsPage
               favorites={[]}
@@ -886,7 +886,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#0f1014] text-white">
+    <div className="app-container min-h-screen bg-[#0f1014] text-white">
       <div className="min-h-screen">
         <HomeSidebar
           activeSection={sidebarActiveSection}
@@ -901,7 +901,7 @@ export default function App() {
           user={currentUser}
         />
 
-        <main className={isHomeView ? 'w-full pb-28 lg:pb-16' : 'app-page-content w-full px-4 pb-28 sm:px-8 lg:pb-16'}>
+        <main className={isHomeView ? 'main-content pb-28 lg:pb-16' : 'app-page-content w-full px-4 pb-28 sm:px-8 lg:pb-16'}>
           {isSearchView ? (
             <SearchResultsPage
               favorites={favorites}
