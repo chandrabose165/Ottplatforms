@@ -1,5 +1,7 @@
-import { useEffect, useState } from 'react'
+import QRCode from 'qrcode'
+import { useEffect, useMemo, useState } from 'react'
 import { cineflickApi, getAuthToken } from '../api/cineflickApi.js'
+import { formatDurationLabel } from '../utils/duration.js'
 import Icon from './Icon.jsx'
 import RazorpayPaymentModal from './RazorpayPaymentModal.jsx'
 
@@ -28,6 +30,15 @@ function MediaModal({
   const [selectedSeasonIdx, setSelectedSeasonIdx] = useState(0)
   const [entitlement, setEntitlement] = useState(null)
   const [paymentModal, setPaymentModal] = useState(null)
+  const [homeTheatreOpen, setHomeTheatreOpen] = useState(false)
+  const [homeTheatreQr, setHomeTheatreQr] = useState(null)
+  const [homeTheatreQrError, setHomeTheatreQrError] = useState(null)
+  const [shareLinkCopied, setShareLinkCopied] = useState(false)
+  const homeTheatreLink = useMemo(() => {
+    const url = new URL('/home', window.location.origin)
+    url.searchParams.set('play', media.id)
+    return url.toString()
+  }, [media.id])
 
   useEffect(() => {
     if (!media?.id) return undefined
@@ -54,6 +65,40 @@ function MediaModal({
     }
     return () => { cancelled = true }
   }, [media?.id, media?.type, profileId])
+
+  useEffect(() => {
+    if (!homeTheatreOpen) return undefined
+    let cancelled = false
+    QRCode.toDataURL(homeTheatreLink, {
+      errorCorrectionLevel: 'M',
+      margin: 1,
+      width: 256,
+      color: { dark: '#111116', light: '#ffffff' },
+    })
+      .then((dataUrl) => {
+        if (!cancelled) setHomeTheatreQr({ link: homeTheatreLink, dataUrl })
+      })
+      .catch((error) => {
+        console.error('Unable to generate Home Theatre QR code.', error)
+        if (!cancelled) {
+          setHomeTheatreQrError({
+            link: homeTheatreLink,
+            message: 'Could not generate the QR code. You can still use the link below.',
+          })
+        }
+      })
+    return () => { cancelled = true }
+  }, [homeTheatreLink, homeTheatreOpen])
+
+  async function copyHomeTheatreLink() {
+    try {
+      await navigator.clipboard.writeText(homeTheatreLink)
+      setShareLinkCopied(true)
+    } catch (error) {
+      console.error('Unable to copy the Home Theatre link.', error)
+      setShareLinkCopied(false)
+    }
+  }
 
   async function toggleDownload() {
     if (!getAuthToken() || !media?.id) {
@@ -159,34 +204,49 @@ function MediaModal({
                 )}
               </>
             ) : (
-              <button
-                className="flex h-11 min-w-[180px] items-center justify-center gap-2.5 rounded-xl bg-blue-500 px-7 text-sm font-bold text-white shadow-lg shadow-red-900/30 transition hover:bg-blue-400"
-                onClick={() => {
-                  const ep = seriesInfo?.continueWatchingEpisode
-                  if (onPlay) {
-                    if (isSeries && ep) {
-                      const seasonNum = seriesInfo?.seasons?.find((s) => s.id === ep.seasonId)?.seasonNumber || 1
-                      onPlay({
-                        ...media,
-                        episodeId: ep.id,
-                        seriesId: media.id,
-                        title: `${media.title} · S${seasonNum}:E${ep.episodeNumber} ${ep.title}`,
-                        duration: ep.duration,
-                        elapsedSeconds: ep.elapsedSeconds || 0,
-                        progress: ep.progress || 0,
-                      })
+              <>
+                <button
+                  className="flex h-11 min-w-[180px] items-center justify-center gap-2.5 rounded-xl bg-blue-500 px-7 text-sm font-bold text-white shadow-lg shadow-red-900/30 transition hover:bg-blue-400"
+                  onClick={() => {
+                    const ep = seriesInfo?.continueWatchingEpisode
+                    if (onPlay) {
+                      if (isSeries && ep) {
+                        const seasonNum = seriesInfo?.seasons?.find((s) => s.id === ep.seasonId)?.seasonNumber || 1
+                        onPlay({
+                          ...media,
+                          episodeId: ep.id,
+                          seriesId: media.id,
+                          title: `${media.title} · S${seasonNum}:E${ep.episodeNumber} ${ep.title}`,
+                          duration: ep.duration,
+                          elapsedSeconds: ep.elapsedSeconds || 0,
+                          progress: ep.progress || 0,
+                        })
+                      } else {
+                        onPlay()
+                      }
                     } else {
-                      onPlay()
+                      setIsPlaying((v) => !v)
                     }
-                  } else {
-                    setIsPlaying((v) => !v)
-                  }
-                }}
-                type="button"
-              >
-                <Icon name={isPlaying ? 'pause' : 'play'} className="h-4 w-4" />
-                {isPlaying ? 'Pause' : (isSeries && seriesInfo?.continueWatchingEpisode ? 'Watch Episode' : 'Watch Now')}
-              </button>
+                  }}
+                  type="button"
+                >
+                  <Icon name={isPlaying ? 'pause' : 'play'} className="h-4 w-4" />
+                  {isPlaying ? 'Pause' : (isSeries && seriesInfo?.continueWatchingEpisode ? 'Watch Episode' : 'Watch Now')}
+                </button>
+                {!isSeries && media.type === 'Movie' && (
+                  <button
+                    className="inline-flex h-11 items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 text-xs font-bold text-white backdrop-blur transition hover:border-blue-400/60 hover:bg-blue-500/20"
+                    onClick={() => {
+                      setShareLinkCopied(false)
+                      setHomeTheatreOpen(true)
+                    }}
+                    type="button"
+                  >
+                    <Icon className="h-4 w-4" name="tv" />
+                    Home Theatre
+                  </button>
+                )}
+              </>
             )}
             {onFavorite && (
               <button
@@ -229,7 +289,7 @@ function MediaModal({
             <span className="text-white/20">|</span>
             <span>{media.type}</span>
             <span className="text-white/20">|</span>
-            <span>{media.duration}</span>
+            <span>{formatDurationLabel(media.duration)}</span>
             <span className="rounded border border-white/20 px-1.5 py-0.5 text-[9px] font-semibold">HD</span>
             <span className="rounded border border-green-500/40 px-1.5 py-0.5 text-[9px] font-semibold text-green-400">CC</span>
           </div>
@@ -339,7 +399,7 @@ function MediaModal({
                                   E{ep.episodeNumber}. {ep.title}
                                 </p>
                                 <p className="mt-0.5 line-clamp-1 text-[11px] text-slate-400">
-                                  {ep.description || ep.duration}
+                                  {ep.description || formatDurationLabel(ep.duration)}
                                   {ep.progress > 0 ? ` · ${ep.progress}% watched` : ''}
                                 </p>
                               </div>
@@ -378,7 +438,7 @@ function MediaModal({
                 <p><span className="text-slate-500">Genre:</span> {media.genre}</p>
                 <p><span className="text-slate-500">Release Year:</span> {media.year}</p>
                 <p><span className="text-slate-500">Audio:</span> {media.languages?.join(', ') || media.originalLanguage || 'English'}</p>
-                <p><span className="text-slate-500">Duration:</span> {media.duration}</p>
+                <p><span className="text-slate-500">Duration:</span> {formatDurationLabel(media.duration)}</p>
                 {media.country && <p><span className="text-slate-500">Country:</span> {media.country}</p>}
                 {media.ageRating && <p><span className="text-slate-500">Age Rating:</span> {media.ageRating}</p>}
               </div>
@@ -419,7 +479,7 @@ function MediaModal({
                   >
                     <div>
                       <p className="text-xs font-semibold text-white">{tr.title}</p>
-                      <p className="mt-0.5 text-[10px] text-slate-500">{tr.type} · {tr.duration}</p>
+                      <p className="mt-0.5 text-[10px] text-slate-500">{tr.type} · {formatDurationLabel(tr.duration)}</p>
                     </div>
                     <Icon name="play" className="h-4 w-4 text-blue-400" />
                   </button>
@@ -466,6 +526,70 @@ function MediaModal({
         open={Boolean(paymentModal)}
         plan={paymentModal?.plan}
       />
+
+      {homeTheatreOpen && (
+        <div
+          className="fixed inset-0 z-[70] grid place-items-center bg-black/80 p-4 backdrop-blur-sm"
+          onClick={(event) => {
+            event.stopPropagation()
+            setHomeTheatreOpen(false)
+          }}
+        >
+          <section
+            aria-labelledby="home-theatre-title"
+            aria-modal="true"
+            className="relative w-full max-w-sm rounded-2xl border border-white/10 bg-[#16181f] p-5 text-center shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+            role="dialog"
+          >
+            <button
+              aria-label="Close Home Theatre"
+              className="absolute right-3 top-3 grid h-8 w-8 place-items-center rounded-full bg-white/10 text-white transition hover:bg-white/20"
+              onClick={() => setHomeTheatreOpen(false)}
+              type="button"
+            >
+              <Icon className="h-4 w-4" name="close" />
+            </button>
+            <Icon className="mx-auto h-6 w-6 text-blue-400" name="tv" />
+            <h2 className="mt-2 text-lg font-bold text-white" id="home-theatre-title">
+              Watch on another device
+            </h2>
+            <p className="mt-1 text-xs text-slate-400">
+              Scan this code to open {media.title}. Playback resumes from your saved progress when available.
+            </p>
+            <div className="mx-auto mt-4 grid min-h-[256px] w-[256px] place-items-center rounded-xl bg-white p-2">
+              {homeTheatreQr?.link === homeTheatreLink ? (
+                <img alt={`QR code to watch ${media.title}`} className="h-60 w-60" src={homeTheatreQr.dataUrl} />
+              ) : homeTheatreQrError?.link === homeTheatreLink ? (
+                <p className="px-4 text-xs text-red-600" role="alert">{homeTheatreQrError.message}</p>
+              ) : (
+                <p className="text-xs text-slate-600">Generating QR code…</p>
+              )}
+            </div>
+            <div className="mt-4 text-left">
+              <label className="text-xs font-semibold text-slate-300" htmlFor="home-theatre-share-link">
+                Or share this movie link
+              </label>
+              <div className="mt-1.5 flex gap-2">
+                <input
+                  className="min-w-0 flex-1 rounded-lg border border-white/10 bg-black/30 px-2.5 py-2 text-[11px] text-slate-200"
+                  id="home-theatre-share-link"
+                  onFocus={(event) => event.target.select()}
+                  readOnly
+                  value={homeTheatreLink}
+                />
+                <button
+                  className="shrink-0 rounded-lg bg-gradient-to-r from-orange-500 to-blue-500 px-3 py-2 text-xs font-bold text-white transition hover:brightness-110"
+                  onClick={copyHomeTheatreLink}
+                  type="button"
+                >
+                  {shareLinkCopied ? 'Copied' : 'Copy link'}
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   )
 }

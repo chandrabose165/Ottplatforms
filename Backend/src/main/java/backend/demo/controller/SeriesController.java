@@ -136,7 +136,7 @@ public class SeriesController {
             @RequestParam(value = "thumbnailFile", required = false) MultipartFile thumbnailFile,
             @RequestParam(value = "videoFile", required = false) MultipartFile videoFile) {
         return ResponseEntity.status(HttpStatus.CREATED).body(adminService.createEpisode(
-                seasonId, episodeNumber, title, description, originalLanguage, published, thumbnailFile, videoFile));
+                seasonId, episodeNumber, title, description, null, originalLanguage, published, thumbnailFile, videoFile));
     }
 
     @PutMapping("/episodes/{episodeId}")

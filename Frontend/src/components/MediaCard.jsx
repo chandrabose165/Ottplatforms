@@ -1,20 +1,13 @@
 import Hls from 'hls.js'
 import { useEffect, useRef, useState } from 'react'
+import { formatDurationLabel, parseDurationSeconds } from '../utils/duration.js'
 import Icon from './Icon.jsx'
 
 const POSTER_PREVIEW_HOVER_DELAY_MS = 1000
 
 function formatRemainingDuration(durationText, progress) {
   if (!durationText || !Number.isFinite(progress) || progress <= 0 || progress >= 100) return ''
-  const raw = String(durationText).trim().toLowerCase()
-  let totalMinutes = 0
-  const hourMatch = raw.match(/(\d+)\s*h/)
-  const minMatch = raw.match(/(\d+)\s*m/)
-  if (hourMatch || minMatch) {
-    totalMinutes = (hourMatch ? Number(hourMatch[1]) * 60 : 0) + (minMatch ? Number(minMatch[1]) : 0)
-  } else if (/^\d+$/.test(raw)) {
-    totalMinutes = Number(raw)
-  }
+  const totalMinutes = Math.floor(parseDurationSeconds(durationText) / 60)
   if (!totalMinutes || totalMinutes <= 0) return ''
   const remainingMinutes = Math.max(1, Math.round((totalMinutes * (100 - progress)) / 100))
   if (remainingMinutes >= 60) {
@@ -31,6 +24,7 @@ function MediaCard({
   onFavorite,
   onSelect,
   onPlay,
+  onRemove,
   variant = 'portrait',
   ottStyle = false,
   fluid = false,
@@ -119,6 +113,20 @@ function MediaCard({
           )}
 
           <div className="absolute inset-0 bg-gradient-to-t from-[#0f1014] via-[#0f1014]/35 to-transparent" />
+          {onRemove && (
+            <button
+              aria-label={`Remove ${media.title} from Continue Watching`}
+              className="absolute right-2 top-2 z-40 grid h-7 w-7 place-items-center rounded-full border border-white/20 bg-black/70 text-white/90 shadow-lg backdrop-blur transition hover:border-red-400/70 hover:bg-red-500 hover:text-white"
+              onClick={(event) => {
+                event.stopPropagation()
+                onRemove()
+              }}
+              title="Remove from Continue Watching"
+              type="button"
+            >
+              <Icon className="h-3.5 w-3.5" name="close" />
+            </button>
+          )}
 
           {(isPremium || qualityBadge) && (
             <div className="absolute left-2.5 top-2.5 flex items-center gap-1.5">
@@ -243,6 +251,21 @@ function MediaCard({
           />
         )}
 
+        {onRemove && (
+          <button
+            aria-label={`Remove ${media.title} from Continue Watching`}
+            className="absolute right-2 top-2 z-40 grid h-7 w-7 place-items-center rounded-full border border-white/20 bg-black/70 text-white/90 shadow-lg backdrop-blur transition hover:border-red-400/70 hover:bg-red-500 hover:text-white"
+            onClick={(event) => {
+              event.stopPropagation()
+              onRemove()
+            }}
+            title="Remove from Continue Watching"
+            type="button"
+          >
+            <Icon className="h-3.5 w-3.5" name="close" />
+          </button>
+        )}
+
         {/* JioHotstar gradient reveal on hover */}
         <div
           aria-hidden="true"
@@ -302,7 +325,7 @@ function MediaCard({
             {media.duration && (
               <>
                 {media.year && <span className="text-white/35">•</span>}
-                <span>{media.duration}</span>
+                <span>{formatDurationLabel(media.duration)}</span>
               </>
             )}
             {media.genre && (

@@ -123,6 +123,7 @@ public final class AdminDtos {
         Integer episodeNumber,
         String title,
         String description,
+        String duration,
         String originalLanguage,
         Boolean published,
         Integer introStartSeconds,

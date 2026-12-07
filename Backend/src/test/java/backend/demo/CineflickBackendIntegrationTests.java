@@ -576,6 +576,9 @@ class CineflickBackendIntegrationTests {
             mockMvc.perform(get("/api/media-assets/" + mediaId + "/poster/thumb.jpg"))
                     .andExpect(status().isOk());
 
+            mockMvc.perform(get("/api/media-assets/" + mediaId + "/preview/guest_preview.mp4"))
+                    .andExpect(status().isOk());
+
             MockMultipartFile audioPart = new MockMultipartFile(
                     "file", "hindi-dub.mp3", "audio/mpeg", Files.readAllBytes(dubbedAudio));
             mockMvc.perform(multipart("/api/admin/content/" + mediaId + "/audio")

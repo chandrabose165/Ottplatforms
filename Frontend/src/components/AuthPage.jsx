@@ -3,7 +3,6 @@ import { cineflickApi } from '../api/cineflickApi.js'
 import LoginForm from './LoginForm.jsx'
 import RegisterForm from './RegisterForm.jsx'
 import Icon from './Icon.jsx'
-import BrandLogo from './BrandLogo.jsx'
 
 /* Cinematic background images (Unsplash – free) */
 const BG_IMAGES = [
@@ -40,8 +39,10 @@ function BrandLockup({ size = 'default' }) {
   const large = size === 'large'
 
   return (
-    <BrandLogo
-      className={`h-auto max-w-full object-contain ${large ? 'w-[250px]' : 'w-[170px]'}`}
+    <img
+      alt="Zineflix"
+      className={`h-auto max-w-full object-contain ${large ? 'w-[150px]' : 'w-[136px]'}`}
+      src="/zineflix-auth-logo.png"
     />
   )
 }

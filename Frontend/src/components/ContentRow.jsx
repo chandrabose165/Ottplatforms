@@ -11,12 +11,14 @@ function ContentRow({
   onFavorite,
   onSelect,
   onPlay,
+  onRemove,
   onSeeAll,
   emptyMessage,
   seeAllLabel,
   variant = 'portrait',
   hideEmoji = false,
   ottStyle = false,
+  flushItems = false,
   noBottomMargin = false,
 }) {
   const rowRef = useRef(null)
@@ -78,7 +80,9 @@ function ContentRow({
 
           <div
             aria-label={`${title} titles`}
-            className={`hotstar-scroll-hide -mx-1 -my-4 flex snap-x snap-proximity overflow-x-auto scroll-smooth px-1 py-5 ${
+            className={`hotstar-scroll-hide -my-4 flex snap-x snap-proximity overflow-x-auto scroll-smooth py-5 ${
+              flushItems ? 'px-0' : 'px-4 sm:px-5'
+            } ${
               ottStyle ? 'gap-2.5 sm:gap-3.5' : 'gap-3.5 sm:gap-4'
             }`}
             ref={rowRef}
@@ -92,6 +96,7 @@ function ContentRow({
                 onFavorite={onFavorite ? () => onFavorite(media.id) : undefined}
                 onSelect={() => onSelect(media)}
                 onPlay={onPlay ? () => onPlay(media) : undefined}
+                onRemove={onRemove ? () => onRemove(media) : undefined}
                 ottStyle={ottStyle}
                 variant={variant}
               />

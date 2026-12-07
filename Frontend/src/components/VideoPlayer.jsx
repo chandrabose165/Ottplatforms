@@ -1,7 +1,9 @@
+import QRCode from 'qrcode'
 import Hls from 'hls.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { cineflickApi, getAuthToken } from '../api/cineflickApi.js'
 import { subscriptionPlans as defaultPlans } from '../data/catalog.js'
+import { formatDurationFromSeconds } from '../utils/duration.js'
 import {
   PLAYBACK_SPEEDS,
   SUBTITLE_BACKGROUNDS,
@@ -48,13 +50,22 @@ function VideoPlayer({
     media?.liveChannelId || media?.sportsEventId || media?.type === 'Live TV' || media?.isTrailer,
   )
   const isGuestPreview = guestPreview && !isLiveOrSports
-  const guestPreviewAssetKey = episodeId ? `ep-${episodeId}` : mediaId
+  const hasGuestPlayback = Boolean(guestPreview)
+  const guestPreviewAssetKey = episodeId
+    ? `ep-${episodeId}`
+    : media?.liveChannelId
+      ? `live-${media.liveChannelId}`
+      : media?.sportsEventId
+        ? `sports-${media.sportsEventId}`
+        : media?.isTrailer
+          ? `trailer-${mediaId}`
+          : mediaId
   const [initialGuestPreviewProgress] = useState(() => (
-    isGuestPreview
+    hasGuestPlayback
       ? loadGuestPreviewProgress(guestPreviewAssetKey)
       : { watchedSeconds: 0, resumeSeconds: 0 }
   ))
-  const initialStartSeconds = isGuestPreview
+  const initialStartSeconds = hasGuestPlayback
     ? initialGuestPreviewProgress.resumeSeconds
     : isCompletedResume(media.progress, media.elapsedSeconds, 0)
       ? 0
@@ -63,7 +74,7 @@ function VideoPlayer({
     initialGuestPreviewProgress.watchedSeconds,
   )
   const [playing, setPlaying] = useState(
-    !(isGuestPreview && initialGuestPreviewProgress.watchedSeconds >= GUEST_PREVIEW_LIMIT_SECONDS),
+    !(hasGuestPlayback && initialGuestPreviewProgress.watchedSeconds >= GUEST_PREVIEW_LIMIT_SECONDS),
   )
   const [muted, setMuted] = useState(false)
   const [volume, setVolume] = useState(1)
@@ -78,6 +89,10 @@ function VideoPlayer({
   )
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsTab, setSettingsTab] = useState('quality') // quality | audio | subtitles | speed
+  const [homeTheatreOpen, setHomeTheatreOpen] = useState(false)
+  const [homeTheatreQr, setHomeTheatreQr] = useState(null)
+  const [homeTheatreQrError, setHomeTheatreQrError] = useState(null)
+  const [shareLinkCopied, setShareLinkCopied] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [elapsedSeconds, setElapsedSeconds] = useState(initialStartSeconds)
   const [bufferedPercent, setBufferedPercent] = useState(0)
@@ -98,13 +113,19 @@ function VideoPlayer({
   const [connectionStatus, setConnectionStatus] = useState('')
   const [showControls, setShowControls] = useState(true)
   const [checkoutStep, setCheckoutStep] = useState(
-    isGuestPreview && initialGuestPreviewProgress.watchedSeconds >= GUEST_PREVIEW_LIMIT_SECONDS
+    hasGuestPlayback && initialGuestPreviewProgress.watchedSeconds >= GUEST_PREVIEW_LIMIT_SECONDS
       ? 'prompt'
       : null,
   )
   const [selectedPlan, setSelectedPlan] = useState(null)
   const [paymentModalMode, setPaymentModalMode] = useState(null)
   const [streamRefreshNonce, setStreamRefreshNonce] = useState(0)
+  const homeTheatreLink = useMemo(() => {
+    const url = new URL('/home', window.location.origin)
+    url.searchParams.set('play', mediaId)
+    return url.toString()
+  }, [mediaId])
+  const canShareToHomeTheatre = ['Movie', 'Series'].includes(media?.type) && !media?.isTrailer
 
   const containerRef = useRef(null)
   const videoRef = useRef(null)
@@ -120,6 +141,30 @@ function VideoPlayer({
   const guestPreviewWatchedSecondsRef = useRef(initialGuestPreviewProgress.watchedSeconds)
   const lastGuestPreviewPositionRef = useRef(initialStartSeconds)
 
+  useEffect(() => {
+    if (!homeTheatreOpen) return undefined
+    let cancelled = false
+    QRCode.toDataURL(homeTheatreLink, {
+      errorCorrectionLevel: 'M',
+      margin: 1,
+      width: 256,
+      color: { dark: '#8a6518', light: '#ffffff' },
+    })
+      .then((dataUrl) => {
+        if (!cancelled) setHomeTheatreQr({ link: homeTheatreLink, dataUrl })
+      })
+      .catch((error) => {
+        console.error('Unable to generate player Home Theatre QR code.', error)
+        if (!cancelled) {
+          setHomeTheatreQrError({
+            link: homeTheatreLink,
+            message: 'Could not generate the QR code. You can still use the link below.',
+          })
+        }
+      })
+    return () => { cancelled = true }
+  }, [homeTheatreLink, homeTheatreOpen])
+
   const serverRequiresPayment = Boolean(streamInfo?.requiresPayment)
   const effectiveEntitled = Boolean(
     isLiveOrSports || (streamInfo ? streamInfo.accessGranted : hasSubscription),
@@ -127,7 +172,7 @@ function VideoPlayer({
   const guestPreviewUrl = isGuestPreview
     ? cineflickApi.getGuestPreviewUrl(guestPreviewAssetKey)
     : null
-  const hasFullPlaybackAccess = effectiveEntitled && !isGuestPreview
+  const hasFullPlaybackAccess = effectiveEntitled && !hasGuestPlayback
   const hlsActive = Boolean(
     !serverRequiresPayment && ((streamInfo?.hlsAvailable && streamInfo?.masterPlaylistUrl) || directStreamUrl),
   )
@@ -136,12 +181,10 @@ function VideoPlayer({
     media.duration,
     videoDuration || streamInfo?.durationSeconds,
   )
-  const previewExpired = !isLiveOrSports && (
-    (!effectiveEntitled && serverRequiresPayment)
-    || (!hasFullPlaybackAccess && (isGuestPreview
+  const previewExpired = (!effectiveEntitled && serverRequiresPayment)
+    || (!hasFullPlaybackAccess && (hasGuestPlayback
       ? guestPreviewWatchedSeconds >= GUEST_PREVIEW_LIMIT_SECONDS
       : elapsedSeconds >= GUEST_PREVIEW_LIMIT_SECONDS))
-  )
   const playbackProgress = hasFullPlaybackAccess
     ? Math.min((elapsedSeconds / durationSeconds) * 100, 100)
     : Math.min((elapsedSeconds / Math.min(durationSeconds, GUEST_PREVIEW_LIMIT_SECONDS)) * 100, 100)
@@ -509,7 +552,7 @@ function VideoPlayer({
       ? durationSeconds
       : Math.min(durationSeconds, GUEST_PREVIEW_LIMIT_SECONDS)
     const clamped = Math.max(0, Math.min(Math.floor(targetSec), cap))
-    if (isGuestPreview) {
+    if (hasGuestPlayback) {
       const additionalWatchedSeconds = Math.max(0, clamped - lastGuestPreviewPositionRef.current)
       const storedProgress = saveGuestPreviewProgress(guestPreviewAssetKey, {
         watchedSeconds: guestPreviewWatchedSecondsRef.current + additionalWatchedSeconds,
@@ -538,6 +581,7 @@ function VideoPlayer({
   }, [
     durationSeconds,
     guestPreviewAssetKey,
+    hasGuestPlayback,
     hasFullPlaybackAccess,
     hlsActive,
     isGuestPreview,
@@ -563,13 +607,13 @@ function VideoPlayer({
       if (atEnd) {
         v.currentTime = 0
         resumeRef.current = 0
-        if (isGuestPreview) lastGuestPreviewPositionRef.current = 0
+        if (hasGuestPlayback) lastGuestPreviewPositionRef.current = 0
         setElapsedSeconds(0)
         hlsRef.current?.startLoad(0)
       }
     }
     setPlaying(true)
-  }, [bumpControls, hasFullPlaybackAccess, isGuestPreview, persistProgress, playing, previewExpired])
+  }, [bumpControls, hasFullPlaybackAccess, hasGuestPlayback, persistProgress, playing, previewExpired])
 
   const toggleFullscreen = useCallback(() => {
     if (!containerRef.current) return
@@ -634,6 +678,16 @@ function VideoPlayer({
   function handleClosePlayer() {
     persistProgress(resumeRef.current)
     onClose()
+  }
+
+  async function copyHomeTheatreLink() {
+    try {
+      await navigator.clipboard.writeText(homeTheatreLink)
+      setShareLinkCopied(true)
+    } catch (error) {
+      console.error('Unable to copy the player Home Theatre link.', error)
+      setShareLinkCopied(false)
+    }
   }
 
   function handlePaymentVerified() {
@@ -721,7 +775,10 @@ function VideoPlayer({
         e.preventDefault()
         setPlaybackSpeed((s) => PLAYBACK_SPEEDS[Math.max(0, PLAYBACK_SPEEDS.indexOf(s) - 1)] || 1)
       } else if (key === 'Escape') {
-        if (settingsOpen) {
+        if (homeTheatreOpen) {
+          e.preventDefault()
+          setHomeTheatreOpen(false)
+        } else if (settingsOpen) {
           e.preventDefault()
           setSettingsOpen(false)
         } else if (shortcutsOpen) {
@@ -736,6 +793,7 @@ function VideoPlayer({
     bumpControls,
     checkoutStep,
     elapsedSeconds,
+    homeTheatreOpen,
     seekToSeconds,
     settingsOpen,
     shortcutsOpen,
@@ -759,14 +817,18 @@ function VideoPlayer({
   function handleTimelineSeek(e) {
     const rect = e.currentTarget.getBoundingClientRect()
     const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width))
-    const cap = hasFullPlaybackAccess ? durationSeconds : Math.min(durationSeconds, 60)
+    const cap = hasFullPlaybackAccess
+      ? durationSeconds
+      : Math.min(durationSeconds, GUEST_PREVIEW_LIMIT_SECONDS)
     seekToSeconds(Math.floor(ratio * cap))
   }
 
   function handleTimelineHover(e) {
     const rect = e.currentTarget.getBoundingClientRect()
     const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width))
-    const cap = hasFullPlaybackAccess ? durationSeconds : Math.min(durationSeconds, 60)
+    const cap = hasFullPlaybackAccess
+      ? durationSeconds
+      : Math.min(durationSeconds, GUEST_PREVIEW_LIMIT_SECONDS)
     setHoverSeek({ pct: ratio * 100, sec: Math.floor(ratio * cap) })
   }
 
@@ -805,10 +867,10 @@ function VideoPlayer({
   function handleVideoTimeUpdate(e) {
     const v = e.currentTarget
     const rawSeconds = Math.floor(v.currentTime || 0)
-    const sec = isGuestPreview
+    const sec = hasGuestPlayback
       ? Math.min(rawSeconds, GUEST_PREVIEW_LIMIT_SECONDS)
       : rawSeconds
-    if (isGuestPreview) {
+    if (hasGuestPlayback) {
       const additionalWatchedSeconds = Math.max(0, sec - lastGuestPreviewPositionRef.current)
       const storedProgress = saveGuestPreviewProgress(guestPreviewAssetKey, {
         watchedSeconds: guestPreviewWatchedSecondsRef.current + additionalWatchedSeconds,
@@ -834,11 +896,11 @@ function VideoPlayer({
       setBufferedPercent(Math.min(100, (bufferedEnd / v.duration) * 100))
     }
 
-    const previewLimitReached = isGuestPreview
+    const previewLimitReached = hasGuestPlayback
       ? guestPreviewWatchedSecondsRef.current >= GUEST_PREVIEW_LIMIT_SECONDS
       : sec >= GUEST_PREVIEW_LIMIT_SECONDS
-    if (!isLiveOrSports && !hasFullPlaybackAccess && previewLimitReached) {
-      if (isGuestPreview && v.currentTime > GUEST_PREVIEW_LIMIT_SECONDS) {
+    if (!hasFullPlaybackAccess && previewLimitReached) {
+      if (hasGuestPlayback && v.currentTime > GUEST_PREVIEW_LIMIT_SECONDS) {
         v.currentTime = GUEST_PREVIEW_LIMIT_SECONDS
       }
       v.pause()
@@ -1117,6 +1179,20 @@ function VideoPlayer({
               <span className="hidden rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-300 sm:inline">
                 {connectionStatus}
               </span>
+            )}
+            {canShareToHomeTheatre && (
+              <button
+                aria-label="Home Theatre QR code"
+                className="rounded-lg border border-amber-400/40 bg-amber-500/15 p-1.5 text-amber-200 transition hover:border-amber-300/70 hover:bg-amber-500/25 hover:text-amber-100"
+                onClick={() => {
+                  setShareLinkCopied(false)
+                  setHomeTheatreOpen(true)
+                }}
+                title="Home Theatre"
+                type="button"
+              >
+                <Icon name="tv" className="h-4 w-4 sm:h-5 sm:w-5" />
+              </button>
             )}
             <button
               aria-label="Keyboard shortcuts"
@@ -1473,9 +1549,9 @@ function VideoPlayer({
             <div className="mt-1.5 flex items-center justify-between text-[11px] font-medium text-slate-300">
               <span>
                 {formatPlayerTime(elapsedSeconds)}
-                {!hasFullPlaybackAccess && !isLiveOrSports ? ' · Preview (60s)' : ''}
+                {(hasGuestPlayback || (!hasFullPlaybackAccess && !isLiveOrSports)) ? ' · Preview (30s)' : ''}
               </span>
-              <span>{formatPlayerTime(durationSeconds)}</span>
+              <span>{formatDurationFromSeconds(durationSeconds)}</span>
             </div>
           </div>
 
@@ -1669,23 +1745,28 @@ function VideoPlayer({
                     {serverRequiresPayment ? `Unlock ${media.title}` : `Enjoying ${media.title}?`}
                   </h2>
                   <p className="mt-3 text-sm leading-6 text-slate-400">
-                    {isGuestPreview
+                    {hasGuestPlayback
                       ? 'Sign in to keep watching this title and continue from where your preview stopped.'
                       : serverRequiresPayment
                       ? 'This title requires an active subscription or purchase via Razorpay to stream.'
-                      : 'Your 1-minute preview is over. Choose a subscription to keep watching the full title.'}
+                      : 'Your 30-second preview is over. Choose a subscription to keep watching the full title.'}
                   </p>
                   <button
                     className="mt-6 w-full rounded-xl bg-gradient-to-r from-orange-500 to-blue-600 py-3 text-sm font-bold text-white transition hover:from-orange-400 hover:to-blue-500"
                     onClick={() => {
-                      if (isGuestPreview) onSubscribe?.()
-                      else setCheckoutStep('plans')
+                      if (hasGuestPlayback) {
+                        onSubscribe?.({
+                          elapsedSeconds: Math.min(elapsedSeconds, GUEST_PREVIEW_LIMIT_SECONDS),
+                        })
+                      } else {
+                        setCheckoutStep('plans')
+                      }
                     }}
                     type="button"
                   >
-                    {isGuestPreview ? 'Sign In to Continue' : 'Subscribe to Continue'}
+                    {hasGuestPlayback ? 'Sign In to Continue' : 'Subscribe to Continue'}
                   </button>
-                  {!isGuestPreview && streamInfo?.rentalPrice > 0 && (
+                  {!hasGuestPlayback && streamInfo?.rentalPrice > 0 && (
                     <button
                       className="mt-2.5 w-full rounded-xl border border-amber-400/40 bg-amber-500/15 py-3 text-sm font-bold text-amber-200 transition hover:bg-amber-500/25"
                       onClick={() => setPaymentModalMode('MOVIE_RENTAL')}
@@ -1694,7 +1775,7 @@ function VideoPlayer({
                       Rent for ₹{streamInfo.rentalPrice} ({streamInfo.rentalHours || 48} hours)
                     </button>
                   )}
-                  {!isGuestPreview && streamInfo?.purchasePrice > 0 && (
+                  {!hasGuestPlayback && streamInfo?.purchasePrice > 0 && (
                     <button
                       className="mt-2.5 w-full rounded-xl border border-white/15 bg-white/[0.06] py-3 text-sm font-bold text-white transition hover:bg-white/15"
                       onClick={() => setPaymentModalMode('MOVIE_PURCHASE')}
@@ -1781,6 +1862,70 @@ function VideoPlayer({
                 </div>
               )}
             </div>
+          </div>
+        )}
+
+        {homeTheatreOpen && (
+          <div
+            className="fixed inset-0 z-[70] grid place-items-center bg-black/80 p-4 backdrop-blur-sm"
+            onClick={(event) => {
+              event.stopPropagation()
+              setHomeTheatreOpen(false)
+            }}
+          >
+            <section
+              aria-labelledby="player-home-theatre-title"
+              aria-modal="true"
+              className="relative w-full max-w-sm rounded-2xl border border-amber-400/25 bg-[#16181f] p-5 text-center shadow-2xl shadow-amber-950/30"
+              onClick={(event) => event.stopPropagation()}
+              role="dialog"
+            >
+              <button
+                aria-label="Close Home Theatre"
+                className="absolute right-3 top-3 grid h-8 w-8 place-items-center rounded-full bg-white/10 text-white transition hover:bg-white/20"
+                onClick={() => setHomeTheatreOpen(false)}
+                type="button"
+              >
+                <Icon className="h-4 w-4" name="close" />
+              </button>
+              <Icon className="mx-auto h-6 w-6 text-amber-300" name="tv" />
+              <h2 className="mt-2 text-lg font-bold text-white" id="player-home-theatre-title">
+                Continue on another device
+              </h2>
+              <p className="mt-1 text-xs text-slate-400">
+                Scan to open {media.title}. The other device will resume from your latest saved progress.
+              </p>
+              <div className="mx-auto mt-4 grid min-h-[256px] w-[256px] place-items-center rounded-xl bg-white p-2">
+                {homeTheatreQr?.link === homeTheatreLink ? (
+                  <img alt={`QR code to continue watching ${media.title}`} className="h-60 w-60" src={homeTheatreQr.dataUrl} />
+                ) : homeTheatreQrError?.link === homeTheatreLink ? (
+                  <p className="px-4 text-xs text-red-600" role="alert">{homeTheatreQrError.message}</p>
+                ) : (
+                  <p className="text-xs text-slate-600">Generating QR code…</p>
+                )}
+              </div>
+              <div className="mt-4 text-left">
+                <label className="text-xs font-semibold text-slate-300" htmlFor="player-home-theatre-link">
+                  Or share this link
+                </label>
+                <div className="mt-1.5 flex gap-2">
+                  <input
+                    className="min-w-0 flex-1 rounded-lg border border-white/10 bg-black/30 px-2.5 py-2 text-[11px] text-slate-200"
+                    id="player-home-theatre-link"
+                    onFocus={(event) => event.target.select()}
+                    readOnly
+                    value={homeTheatreLink}
+                  />
+                  <button
+                    className="shrink-0 rounded-lg border border-amber-300/50 bg-gradient-to-r from-amber-600 via-amber-400 to-yellow-200 px-3 py-2 text-xs font-bold text-[#211807] transition hover:brightness-110"
+                    onClick={copyHomeTheatreLink}
+                    type="button"
+                  >
+                    {shareLinkCopied ? 'Copied' : 'Copy link'}
+                  </button>
+                </div>
+              </div>
+            </section>
           </div>
         )}
 

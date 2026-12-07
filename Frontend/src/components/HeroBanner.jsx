@@ -1,5 +1,6 @@
 import Hls from 'hls.js'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { formatDurationLabel } from '../utils/duration.js'
 import Icon from './Icon.jsx'
 
 const HERO_SLIDE_INTERVAL_MS = 4000
@@ -326,7 +327,7 @@ function HeroBanner({ slides = [], favorites = [], onPlay, onFavorite, onSelect 
                 {media.duration && (
                   <>
                     <span className="text-white/40">•</span>
-                    <span>{media.duration}</span>
+                    <span>{formatDurationLabel(media.duration)}</span>
                   </>
                 )}
                 {media.languages?.length > 0 && (

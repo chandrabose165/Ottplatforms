@@ -404,7 +404,7 @@ public class FfmpegMediaService {
             throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "Unable to create preview directory");
         }
         Path tempOut = outputMp4.resolveSibling("guest_preview.tmp.mp4");
-        int clipSeconds = durationSeconds > 0 ? Math.min(60, durationSeconds) : 60;
+        int clipSeconds = durationSeconds > 0 ? Math.min(30, durationSeconds) : 30;
         List<String> cmd = new ArrayList<>();
         cmd.add(ffmpegExecutable);
         cmd.addAll(List.of(

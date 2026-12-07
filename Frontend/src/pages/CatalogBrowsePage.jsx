@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { cineflickApi } from '../api/cineflickApi.js'
+import { formatDurationLabel } from '../utils/duration.js'
 import ContentRow from '../components/ContentRow.jsx'
 import GenrePills from '../components/GenrePills.jsx'
 import Icon from '../components/Icon.jsx'
@@ -163,7 +164,7 @@ function CatalogBrowsePage({ type, items, profileId = 'Person', favorites = [], 
                 {spotlight.duration && (
                   <>
                     <span className="text-white/35">•</span>
-                    <span>{spotlight.duration}</span>
+                    <span>{formatDurationLabel(spotlight.duration)}</span>
                   </>
                 )}
                 {spotlight.genre && (

@@ -108,7 +108,7 @@ public class MovieController {
                 : List.of();
         return ResponseEntity.status(HttpStatus.CREATED).body(adminService.uploadContentWithVideo(
                 title, "Movie", genre, description, year, originalLanguage, langs, rating,
-                durationMinutes, null, null, null, null,
+                durationMinutes, null, null, null, null, null,
                 imageUrl, posterFile, videoFile, published, country, ageRating,
                 kidsFriendly, contentCategory, targetAgeGroup, backdropFile, trailerFile,
                 accessTier, backdropUrl, trailerUrl, publishAt, availableUntil,

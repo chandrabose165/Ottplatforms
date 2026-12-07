@@ -68,6 +68,7 @@ public class AdminController {
             @RequestParam(value = "languages", required = false) String languagesCsv,
             @RequestParam(value = "rating", required = false, defaultValue = "7.5") String rating,
             @RequestParam(value = "durationMinutes", required = false) Integer durationMinutes,
+            @RequestParam(value = "duration", required = false) String duration,
             @RequestParam(value = "seasons", required = false) Integer seasons,
             @RequestParam(value = "episodes", required = false) Integer episodes,
             @RequestParam(value = "episodeDurationMinutes", required = false) Integer episodeDurationMinutes,
@@ -101,7 +102,7 @@ public class AdminController {
                 : List.of();
         return ResponseEntity.status(HttpStatus.CREATED).body(adminService.uploadContentWithVideo(
                 title, type, genre, description, year, originalLanguage, langs, rating,
-                durationMinutes, seasons, episodes, episodeDurationMinutes, seriesStatus,
+                durationMinutes, duration, seasons, episodes, episodeDurationMinutes, seriesStatus,
                 imageUrl, posterFile, videoFile, published, country, ageRating,
                 kidsFriendly, contentCategory, targetAgeGroup, backdropFile, trailerFile,
                 accessTier, backdropUrl, trailerUrl, publishAt, availableUntil,
@@ -275,12 +276,13 @@ public class AdminController {
             @RequestParam(value = "episodeNumber", required = false) Integer episodeNumber,
             @RequestParam("title") String title,
             @RequestParam(value = "description", required = false) String description,
+            @RequestParam(value = "duration", required = false) String duration,
             @RequestParam(value = "originalLanguage", required = false, defaultValue = "English") String originalLanguage,
             @RequestParam(value = "published", required = false, defaultValue = "true") Boolean published,
             @RequestParam(value = "thumbnailFile", required = false) MultipartFile thumbnailFile,
             @RequestParam(value = "videoFile", required = false) MultipartFile videoFile) {
         return ResponseEntity.status(HttpStatus.CREATED).body(adminService.createEpisode(
-                seasonId, episodeNumber, title, description, originalLanguage, published, thumbnailFile, videoFile));
+                seasonId, episodeNumber, title, description, duration, originalLanguage, published, thumbnailFile, videoFile));
     }
 
     @GetMapping("/admin/episodes/{episodeId}")

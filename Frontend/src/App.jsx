@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { cineflickApi, getAuthToken, setAuthToken } from './api/cineflickApi.js'
 import { clearPendingCheckout, loadPendingCheckout, resolveUiPaymentState } from './utils/paymentState.js'
 import { AccountProfilesView, DownloadsView, HelpSupportView, ParentalControlsView, WatchHistoryView } from './components/AccountViews.jsx'
@@ -62,6 +62,17 @@ const navByRoute = {
   '/parental-controls': 'Parental Controls',
   '/support': 'Help & Support',
 }
+const guestAccessibleRoutes = new Set([
+  '/home',
+  '/movies',
+  '/series',
+  '/wildlife',
+  '/live-tv',
+  '/sports',
+  '/games',
+  '/kids',
+  '/subscription',
+])
 const defaultSearchFilters = { type: 'All', genre: 'All', language: 'All' }
 
 function normalizePath(path) {
@@ -106,8 +117,10 @@ export default function App() {
   const [favoriteItems, setFavoriteItems] = useState([])
   const favoritesSyncSeq = useRef(0)
   const pendingFavoriteToggle = useRef(0)
+  const sharedPlaybackStarted = useRef('')
   const [selectedMedia, setSelectedMedia] = useState(null)
   const [playingMedia, setPlayingMedia] = useState(null)
+  const [pendingGuestPlayback, setPendingGuestPlayback] = useState(null)
   const [activeProfile, setActiveProfile] = useState('Person')
   const [profileWatchCounts, setProfileWatchCounts] = useState(loadProfileWatchCounts)
   const [subscription, setSubscription] = useState(null)
@@ -151,6 +164,9 @@ export default function App() {
 
   const normalizedPath = normalizePath(pathname)
   const hasActiveFilters = Object.values(searchFilters).some((value) => value !== 'All')
+  const isGuestProtectedRoute = !loggedIn
+    && Boolean(navByRoute[normalizedPath])
+    && !guestAccessibleRoutes.has(normalizedPath)
 
   useEffect(() => {
     if (activeNav !== 'Home' || !homeAnchorTarget || search.trim() || hasActiveFilters) return undefined
@@ -162,10 +178,10 @@ export default function App() {
   }, [activeNav, hasActiveFilters, homeAnchorTarget, search])
 
   useEffect(() => {
-    if (!loggedIn && !showAuth && navByRoute[normalizedPath]) {
+    if (isGuestProtectedRoute && sessionChecked && !showAuth) {
       window.history.replaceState({}, '', '/')
     }
-  }, [loggedIn, normalizedPath, showAuth])
+  }, [isGuestProtectedRoute, sessionChecked, showAuth])
 
   useEffect(() => {
     localStorage.setItem(profileWatchCountsKey, JSON.stringify(profileWatchCounts))
@@ -309,11 +325,11 @@ export default function App() {
   const continueWatchingItems = useMemo(() => {
     const profileMap = watchedProgress[activeProfile] || {}
     return Object.entries(profileMap)
-      .filter(([, entry]) => entry && entry.progress > 0)
+      .filter(([, entry]) => entry && entry.progress > 0 && entry.progress < 95)
       .sort((a, b) => String(b[1].lastWatchedAt || '').localeCompare(String(a[1].lastWatchedAt || '')))
       .map(([id, entry]) => {
         const base = entry.media || allKnownMedia.get(id)
-        return base ? { ...base, progress: entry.progress, elapsedSeconds: entry.elapsedSeconds || 0 } : null
+        return base ? { ...base, __progressKey: id, progress: entry.progress, elapsedSeconds: entry.elapsedSeconds || 0 } : null
       })
       .filter(Boolean)
   }, [activeProfile, allKnownMedia, watchedProgress])
@@ -355,6 +371,19 @@ export default function App() {
         },
       }
     })
+  }
+
+  function removeFromContinueWatching(media) {
+    const mediaId = media?.__progressKey || media?.id
+    if (!mediaId) return
+    setWatchedProgress((prev) => {
+      const profileMap = { ...(prev[activeProfile] || {}) }
+      delete profileMap[mediaId]
+      return { ...prev, [activeProfile]: profileMap }
+    })
+    if (getAuthToken()) {
+      cineflickApi.removeHistoryItem(mediaId, activeProfile).catch(() => {})
+    }
   }
 
   function refreshHomeTrending(profile = activeProfile) {
@@ -490,6 +519,22 @@ export default function App() {
     setLoggedIn(false)
   }
 
+  const startSharedPlayback = useEffectEvent(startPlayback)
+
+  useEffect(() => {
+    if (normalizedPath !== '/home') return
+    const sharedMediaId = new URLSearchParams(window.location.search).get('play')
+    if (!sharedMediaId || sharedPlaybackStarted.current === sharedMediaId) return
+    const sharedMedia = allKnownMedia.get(sharedMediaId)
+    if (!sharedMedia) return
+    const frame = window.requestAnimationFrame(() => {
+      if (sharedPlaybackStarted.current === sharedMediaId) return
+      sharedPlaybackStarted.current = sharedMediaId
+      startSharedPlayback(sharedMedia)
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [allKnownMedia, normalizedPath])
+
   if (showSplash) {
     return <SplashScreen onComplete={completeSplash} />
   }
@@ -510,15 +555,24 @@ export default function App() {
   if (playingMedia) {
     return (
       <VideoPlayer
-        key={playingMedia.episodeId ? `ep-${playingMedia.episodeId}` : playingMedia.id}
+        key={playingMedia.episodeId
+          ? `ep-${playingMedia.episodeId}`
+          : playingMedia.isTrailer
+            ? `trailer-${playingMedia.id}`
+            : playingMedia.id}
         media={playingMedia}
         profileId={activeProfile}
         plans={plans}
         hasSubscription={Boolean(subscription)}
         guestPreview={!loggedIn}
         autoplayNextEpisode={autoplayNextEpisode}
-        onSubscribe={() => {
+        onSubscribe={({ elapsedSeconds } = {}) => {
           if (!loggedIn) {
+            setPendingGuestPlayback({
+              ...playingMedia,
+              elapsedSeconds: Math.max(0, Math.floor(Number(elapsedSeconds) || 0)),
+              progress: 0,
+            })
             setPlayingMedia(null)
             openPublicAuth('login')
             return
@@ -543,7 +597,7 @@ export default function App() {
     )
   }
 
-  if (!loggedIn && !showAuth) {
+  if (!loggedIn && !showAuth && (activeNav === 'Home' || isGuestProtectedRoute)) {
     const guestIsSearch = homeSearchOpen || Boolean(search.trim() || hasActiveFilters)
     return (
       <div className="app-container min-h-screen bg-[#0f1014] text-white">
@@ -552,26 +606,7 @@ export default function App() {
           loggedIn={false}
           membership="FREE"
           onNavigate={() => openPublicAuth('register')}
-          onSelectItem={(sectionId) => {
-            if (sectionId === 'Home') {
-              setHomeSearchOpen(false)
-              setHomeSidebarSection('Home')
-              setSearch('')
-              setSearchFilters(defaultSearchFilters)
-              window.scrollTo({ top: 0, behavior: 'smooth' })
-            } else if (sectionId === 'Search') {
-              setHomeSearchOpen(true)
-              setHomeSidebarSection('Search')
-            } else if (sectionId === 'Categories') {
-              setHomeSearchOpen(false)
-              setHomeSidebarSection('Categories')
-              window.requestAnimationFrame(() => {
-                document.getElementById('home-categories')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-              })
-            } else {
-              openPublicAuth('register')
-            }
-          }}
+          onSelectItem={handleHomeSidebarSelect}
           user={{ name: 'Guest' }}
         />
         <div className="fixed right-4 top-3 z-50 flex items-center gap-2 sm:right-6 sm:top-4">
@@ -618,7 +653,7 @@ export default function App() {
               favorites={[]}
               featuredTitles={featuredItems}
               onPlay={startPlayback}
-              onSeeAll={() => openPublicAuth('register')}
+              onSeeAll={navigate}
               onSelect={setSelectedMedia}
               profileId="Guest"
               trending={homeTrending || []}
@@ -649,12 +684,18 @@ export default function App() {
   }
 
   // Show auth gate if not logged in (after all hooks)
-  if (!loggedIn) {
+  if (!loggedIn && showAuth) {
     return (
       <AuthPage
         initialMode={authMode}
         onBack={() => {
+          setPendingGuestPlayback(null)
           setShowAuth(false)
+          setActiveNav('Home')
+          setHomeSidebarSection('Home')
+          setHomeSearchOpen(false)
+          setSearch('')
+          setSearchFilters(defaultSearchFilters)
           navigatePath('/', { replace: true })
         }}
         onModeChange={(mode) => {
@@ -709,6 +750,10 @@ export default function App() {
           }
           setLoggedIn(true)
           setShowAuth(false)
+          if (pendingGuestPlayback) {
+            setPlayingMedia(pendingGuestPlayback)
+            setPendingGuestPlayback(null)
+          }
           const nextNav = profile === 'Kid' ? 'Kids' : 'Home'
           setActiveNav(nextNav)
           navigatePath(routeByNav[nextNav], { replace: true })
@@ -751,6 +796,10 @@ export default function App() {
   function navigate(item) {
     const path = routeByNav[item]
     if (!path) return
+    if (!loggedIn && !guestAccessibleRoutes.has(path)) {
+      openPublicAuth('register')
+      return
+    }
 
     setActiveNav(item)
     setSearch('')
@@ -787,7 +836,12 @@ export default function App() {
     setUserRatings((cur) => ({ ...cur, [mediaId]: stars }))
   }
 
-  const sharedRowProps = { favorites, onFavorite: toggleFavorite, onSelect: setSelectedMedia, onPlay: startPlayback }
+  const sharedRowProps = {
+    favorites,
+    onFavorite: loggedIn ? toggleFavorite : () => openPublicAuth('register'),
+    onSelect: setSelectedMedia,
+    onPlay: startPlayback,
+  }
 
   const isSearchView = (homeSearchOpen || Boolean(search.trim() || hasActiveFilters)) && activeNav !== 'Games'
   const isHomeView = activeNav === 'Home' && !isSearchView
@@ -888,6 +942,24 @@ export default function App() {
   return (
     <div className="app-container min-h-screen bg-[#0f1014] text-white">
       <div className="min-h-screen">
+        {!loggedIn && (
+          <div className="fixed right-4 top-3 z-50 flex items-center gap-2 sm:right-6 sm:top-4">
+            <button
+              className="rounded-full border border-white/15 bg-black/50 px-3 py-2 text-xs font-semibold text-white backdrop-blur transition hover:bg-white/10 sm:px-4"
+              onClick={() => openPublicAuth('login')}
+              type="button"
+            >
+              Sign In
+            </button>
+            <button
+              className="rounded-full bg-[#ef4444] px-3 py-2 text-xs font-bold text-white shadow-lg shadow-red-900/30 transition hover:bg-[#f87171] sm:px-4"
+              onClick={() => openPublicAuth('register')}
+              type="button"
+            >
+              Start Free
+            </button>
+          </div>
+        )}
         <HomeSidebar
           activeSection={sidebarActiveSection}
           loggedIn={loggedIn}
@@ -913,7 +985,7 @@ export default function App() {
                 setSearch('')
                 setSearchFilters(defaultSearchFilters)
               }}
-              onFavorite={toggleFavorite}
+              onFavorite={sharedRowProps.onFavorite}
               onFiltersChange={setSearchFilters}
               onPlay={startPlayback}
               onSearch={setSearch}
@@ -935,6 +1007,7 @@ export default function App() {
               onFavorite={toggleFavorite}
               onSelect={setSelectedMedia}
               onPlay={startPlayback}
+              onRemoveContinue={removeFromContinueWatching}
               onSeeAll={navigate}
             />
           ) : activeNav === 'My Space' ? (
@@ -1100,7 +1173,11 @@ export default function App() {
           initialRating={userRatings[selectedMedia.id] || 0}
           isFavorite={favorites.includes(selectedMedia.id)}
           onClose={() => setSelectedMedia(null)}
-          onFavorite={() => toggleFavorite(selectedMedia.id)}
+          onFavorite={() => (
+            loggedIn
+              ? toggleFavorite(selectedMedia.id)
+              : openPublicAuth('register')
+          )}
           onRate={handleRateMedia}
           onRateComplete={() => refreshHomeTrending(activeProfile)}
           onSelectMedia={setSelectedMedia}

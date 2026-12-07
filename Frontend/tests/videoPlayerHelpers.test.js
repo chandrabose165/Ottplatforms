@@ -22,6 +22,7 @@ test("playback speed presets and duration/time formatters behave accurately", ()
   assert.equal(formatPlayerTime(3661), "1:01:01");
   assert.equal(resolveDurationSeconds("2h 15m", 5420), 5420);
   assert.equal(resolveDurationSeconds("1h 30m", null), 5400);
+  assert.equal(resolveDurationSeconds("1h 2m 30s", null), 3750);
 });
 
 test("WebVTT parser and subtitle synchronization offset match cues accurately", () => {

@@ -33,6 +33,14 @@ const LANGUAGE_SUBTITLES = {
 }
 
 const LANGUAGE_FEATURED_PEOPLE = {
+  English: {
+    name: 'Tom Cruise',
+    image: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/7/7d/Tom_Cruise-2428_%28cropped%29.jpg/500px-Tom_Cruise-2428_%28cropped%29.jpg',
+    credit: 'Harald Krichel / WikiPortraits',
+    license: 'CC BY-SA 4.0',
+    licenseUrl: 'https://creativecommons.org/licenses/by-sa/4.0/',
+    source: 'https://commons.wikimedia.org/wiki/File:Tom_Cruise-2428_(cropped).jpg',
+  },
   Hindi: {
     name: 'Shah Rukh Khan',
     image: 'https://upload.wikimedia.org/wikipedia/commons/c/c1/Shah_Rukh_Khan_in_2023_%281%29.jpg',
@@ -43,7 +51,7 @@ const LANGUAGE_FEATURED_PEOPLE = {
   },
   Kannada: {
     name: 'Yash',
-    image: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/0/04/Yash_Kannada_actor.jpg/500px-Yash_Kannada_actor.jpg',
+    image: 'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTFp67o0e0YOty-gjoyn16-YvfdFnr4S3juwCPw6cbpKQ&s=100',
     credit: 'Bollywood Hungama',
     license: 'CC BY 3.0',
     licenseUrl: 'https://creativecommons.org/licenses/by/3.0/',
@@ -59,7 +67,7 @@ const LANGUAGE_FEATURED_PEOPLE = {
   },
   Punjabi: {
     name: 'Diljit Dosanjh',
-    image: 'https://upload.wikimedia.org/wikipedia/commons/1/12/Diljit_Dosanjh_at_Colors_Golden_Petal_Awards.jpg',
+    image: 'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRKr6j2-cGHRxFEw-jkmVW3iWAL-S8mTI7yx_IfqrsMTQ&s=100',
     credit: 'Bollywood Hungama',
     license: 'CC BY 3.0',
     licenseUrl: 'https://creativecommons.org/licenses/by/3.0/',
@@ -67,7 +75,7 @@ const LANGUAGE_FEATURED_PEOPLE = {
   },
   Gujarati: {
     name: 'Pratik Gandhi',
-    image: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/3/3d/Pratik_Gandhi_%2724.jpg/500px-Pratik_Gandhi_%2724.jpg',
+    image: 'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTFp67o0e0YOty-gjoyn16-YvfdFnr4S3juwCPw6cbpKQ&s=100',
     credit: 'Vandana Mindworkz',
     license: 'CC0',
     licenseUrl: 'https://creativecommons.org/publicdomain/zero/1.0/',
@@ -119,6 +127,7 @@ function HomePage({
   onFavorite,
   onSelect,
   onPlay,
+  onRemoveContinue,
   onSeeAll,
 }) {
   const [activeGenre, setActiveGenre] = useState('All')
@@ -154,7 +163,11 @@ function HomePage({
   const baseContinueWatching =
     activeRemote?.home?.continueWatching ?? continueWatchingProp ?? catalog.filter((media) => media.progress > 0)
   const continueWatching = baseContinueWatching.filter(
-    (media) => matchesGenre(media, activeGenre) && matchesLanguage(media, activeLanguage),
+    (media) =>
+      Number(media.progress) > 0
+      && Number(media.progress) < 95
+      && matchesGenre(media, activeGenre)
+      && matchesLanguage(media, activeLanguage),
   )
 
   const topRatedPool = useMemo(() => {
@@ -261,6 +274,15 @@ function HomePage({
     [filteredPool, userRatings, watchCounts],
   )
 
+  const homeTheatreMovies = useMemo(
+    () =>
+      filteredPool
+        .filter((media) => media.type === 'Movie')
+        .sort((a, b) => getEffectiveTopScore(b, userRatings) - getEffectiveTopScore(a, userRatings))
+        .slice(0, 14),
+    [filteredPool, userRatings],
+  )
+
   const popularShows = useMemo(
     () =>
       filteredPool
@@ -307,7 +329,7 @@ function HomePage({
     .sort((a, b) => Number(b.rating) - Number(a.rating))
     .slice(0, 10)
 
-  const sharedRowProps = { favorites, onFavorite, onSelect, onPlay, ottStyle: true }
+  const sharedRowProps = { favorites, onFavorite, onSelect, onPlay, ottStyle: true, flushItems: true }
 
   function scrollContainer(ref, direction) {
     const row = ref.current
@@ -329,13 +351,15 @@ function HomePage({
       {/* Overlapping Content Shelves Container that glides over the sticky Hero */}
       <div className="relative z-20 -mt-16 pt-4">
         {continueWatching.length > 0 && (
-          <div className="bg-[#16181f] px-4 sm:px-8 lg:pl-4 lg:pr-10">
+          <div className="bg-[#16181f] px-4 sm:px-8 lg:pl-4 lg:pr-10" >
             <ContentRow
               items={continueWatching}
+              onRemove={onRemoveContinue}
               onSeeAll={onSeeAll ? () => onSeeAll('Watch History') : undefined}
               seeAllLabel="View All"
               title="Continue Watching"
               variant="landscape"
+              noBottomMargin
               {...sharedRowProps}
               onSelect={onPlay || onSelect}
             />
@@ -343,7 +367,7 @@ function HomePage({
         )}
 
         {latestReleases.length > 0 && (
-          <div className="bg-[#16181f] sm:px-8 lg:pl-4 lg:pr-10">
+          <div className="bg-[#16181f] px-4 pt-8 sm:px-8 lg:pl-4 lg:pr-10">
             <ContentRow
               items={latestReleases}
               onSeeAll={onSeeAll ? () => onSeeAll('Movies') : undefined}
@@ -380,7 +404,7 @@ function HomePage({
 
             <div
               aria-label="Top 10 titles"
-              className="hotstar-scroll-hide -my-4 flex snap-x snap-proximity gap-4 overflow-x-auto overflow-y-hidden scroll-smooth py-5 sm:gap-5"
+              className="hotstar-scroll-hide -my-4 flex snap-x snap-proximity gap-4 overflow-x-auto overflow-y-hidden scroll-smooth px-4 py-5 sm:gap-5 sm:px-5"
               ref={topTenRef}
               tabIndex={0}
             >
@@ -459,6 +483,17 @@ function HomePage({
           />
         )}
 
+        {homeTheatreMovies.length > 0 && (
+          <ContentRow
+            items={homeTheatreMovies}
+            onSeeAll={onSeeAll ? () => onSeeAll('Movies') : undefined}
+            seeAllLabel="View All"
+            title="Home Theatre"
+            variant="landscape"
+            {...sharedRowProps}
+          />
+        )}
+
         {recommendedForYou.length > 0 && (
           <ContentRow
             items={recommendedForYou}
@@ -505,7 +540,7 @@ function HomePage({
                       {image && (
                         <img
                           alt=""
-                          className="absolute inset-0 h-full w-full object-cover object-[center_28%] transition-transform duration-500 group-hover:scale-105"
+                          className="absolute inset-0 h-full w-full object-cover object-[center_28%] transition-transform duration-500 group-hover:scale-[1.02]"
                           loading="lazy"
                           src={image}
                         />

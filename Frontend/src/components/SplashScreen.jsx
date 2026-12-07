@@ -54,7 +54,7 @@ export default function SplashScreen({ onComplete }) {
         onError={() => {
           if (!reducedMotion && !revealFailed) setRevealFailed(true)
         }}
-        src={reducedMotion || revealFailed ? '/zineflix-logo.png' : '/zineflix-logo-reveal.gif'}
+        src={reducedMotion || revealFailed ? '/zineflix-auth-logo.png' : '/zineflix-logo-reveal.webp'}
       />
 
       <button

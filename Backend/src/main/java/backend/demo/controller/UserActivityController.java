@@ -140,7 +140,7 @@ public class UserActivityController {
             @PathVariable String filename,
             @RequestHeader HttpHeaders headers) {
         Resource preview = "guest_preview.mp4".equalsIgnoreCase(filename)
-                ? activityService.loadGuestPreviewAsset(mediaId, SecurityUtils.optionalUserId())
+                ? activityService.loadGuestPreviewAsset(mediaId)
                 : activityService.loadMediaAsset(mediaId, "preview", filename);
         return serveMediaAssetFile(preview, filename, headers);
     }

@@ -4,7 +4,7 @@ import BrandLogo from './BrandLogo.jsx'
 const navItems = [
   { label: 'Home', icon: 'home' },
   { label: 'Movies', icon: 'movie' },
-  { label: 'Series', icon: 'tv' },
+  { label: 'Series', icon: 'Series' },
   { label: 'Live TV', icon: 'live' },
   { label: 'Sports', icon: 'sports' },
   { label: 'Games', icon: 'gamepad' },

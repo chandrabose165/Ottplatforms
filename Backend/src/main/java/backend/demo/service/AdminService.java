@@ -306,7 +306,7 @@ public class AdminService {
             MultipartFile trailerFile) {
         return uploadContentWithVideo(
                 title, type, genre, description, year, originalLanguage, languages, rating,
-                durationMinutes, seasons, episodes, episodeDurationMinutes, seriesStatus,
+                durationMinutes, null, seasons, episodes, episodeDurationMinutes, seriesStatus,
                 imageUrl, posterFile, videoFile, published, country, ageRating,
                 kidsFriendly, contentCategory, targetAgeGroup, backdropFile, trailerFile,
                 null, null, null, null, null,
@@ -324,6 +324,7 @@ public class AdminService {
             List<String> languages,
             String rating,
             Integer durationMinutes,
+            String duration,
             Integer seasons,
             Integer episodes,
             Integer episodeDurationMinutes,
@@ -361,7 +362,7 @@ public class AdminService {
 
         CreateContentRequest baseReq = new CreateContentRequest(
                 title.trim(), type, genre, description, year, resolvedOrigLang, langList, rating,
-                durationMinutes, null, seasons, episodes, episodeDurationMinutes, seriesStatus,
+                durationMinutes, duration, seasons, episodes, episodeDurationMinutes, seriesStatus,
                 imageUrl, published != null ? published : Boolean.TRUE,
                 country, ageRating, kidsFriendly, contentCategory, targetAgeGroup,
                 backdropUrl, trailerUrl, thumbnailUrl,
@@ -652,6 +653,7 @@ public class AdminService {
             Integer episodeNumber,
             String title,
             String description,
+            String duration,
             String originalLanguage,
             Boolean published,
             MultipartFile thumbnailFile,
@@ -671,6 +673,7 @@ public class AdminService {
         ep.setEpisodeNumber(nextNum);
         ep.setTitle(title.trim());
         ep.setDescription(trimOrNull(description));
+        if (duration != null && !duration.isBlank()) ep.setDuration(duration.trim());
         ep.setOriginalLanguage(originalLanguage != null && !originalLanguage.isBlank() ? originalLanguage.trim() : "English");
         ep.setPublished(published != null ? published : Boolean.TRUE);
         ep.setProcessingStatus(videoFile != null && !videoFile.isEmpty() ? "UPLOADED" : "READY");
@@ -716,6 +719,7 @@ public class AdminService {
         if (request.episodeNumber() != null) ep.setEpisodeNumber(request.episodeNumber());
         if (request.title() != null && !request.title().isBlank()) ep.setTitle(request.title().trim());
         if (request.description() != null) ep.setDescription(trimOrNull(request.description()));
+        if (request.duration() != null && !request.duration().isBlank()) ep.setDuration(request.duration().trim());
         if (request.originalLanguage() != null && !request.originalLanguage().isBlank()) {
             ep.setOriginalLanguage(request.originalLanguage().trim());
         }

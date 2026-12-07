@@ -6,7 +6,7 @@ const SIDEBAR_ITEMS = [
   { id: 'My Space', label: 'My Space', icon: 'user' },
   { id: 'Search', label: 'Search', icon: 'search' },
   { id: 'Home', label: 'Home', icon: 'home' },
-  { id: 'TV', label: 'Serials', icon: 'tv' },
+  { id: 'TV', label: 'Series', icon: 'tv' },
   { id: 'Movies', label: 'Movies', icon: 'movie' },
   { id: 'Wildlife', label: 'Wildlife', icon: 'wildlife' },
   { id: 'Sports', label: 'Sports', icon: 'sports' },
@@ -19,7 +19,7 @@ const SIDEBAR_ITEMS = [
 const MOBILE_TABS = [
   { id: 'Home', label: 'Home', icon: 'home' },
   { id: 'Search', label: 'Search', icon: 'search' },
-  { id: 'TV', label: 'Serials', icon: 'tv' },
+  { id: 'TV', label: 'Series', icon: 'tv' },
   { id: 'Movies', label: 'Movies', icon: 'movie' },
   { id: 'Sports', label: 'Sports', icon: 'sports' },
   { id: 'My Space', label: 'My Space', icon: 'user' },
@@ -50,10 +50,10 @@ function HomeSidebar({
   const hasPaidPlan = String(membership || '').toUpperCase() !== 'FREE'
   const sidebarItems = loggedIn
     ? SIDEBAR_ITEMS
-    : SIDEBAR_ITEMS.filter((item) => item.id !== 'My Space' && item.id !== 'Search')
+    : SIDEBAR_ITEMS.filter((item) => item.id !== 'My Space')
   const mobileTabs = loggedIn
     ? MOBILE_TABS
-    : MOBILE_TABS.filter((item) => item.id !== 'My Space' && item.id !== 'Search')
+    : MOBILE_TABS.filter((item) => item.id !== 'My Space')
 
   return (
     <>
@@ -72,16 +72,16 @@ function HomeSidebar({
         }}
       >
         {/* Top Brand + Upgrade Pill */}
-        <div className="cf-sidebar-header px-2">
+        <div className="cf-sidebar-header px-1">
           <button
             aria-label="Zineflix Home"
-            className="cf-sidebar-brand flex w-full items-center gap-3 rounded-xl px-1 py-1 text-left transition hover:opacity-95"
+            className="cf-sidebar-brand flex w-full items-center gap-3 rounded-xl py-1 text-left transition hover:opacity-95"
             onClick={() => onSelectItem('Home')}
             type="button"
           >
             <BrandLogo
-              className={`h-9 shrink-0 transition-all duration-200 ${
-                hovered ? 'w-[144px] object-contain' : 'w-12 object-contain'
+              className={`h-16 shrink-0 transition-all duration-200 ${
+                hovered ? 'w-[200px] object-contain' : 'w-16 object-contain'
               }`}
             />
           </button>
@@ -143,72 +143,73 @@ function HomeSidebar({
           })}
         </nav>
 
-        {/* Bottom Profile & Account Section */}
-        <div className="relative px-4">
-          <button
-            aria-expanded={profileMenuOpen}
-            aria-haspopup="menu"
-            className="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left transition hover:bg-white/[0.08]"
-            onClick={() => setProfileMenuOpen((open) => !open)}
-            title={`${displayName} (${membership})`}
-            type="button"
-          >
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#095ae5] to-[#062794] text-xs font-bold text-white ring-1 ring-white/30">
-              {avatarInitial}
-            </span>
-            <div
-              className={`min-w-0 transition-all duration-200 ${
-                hovered ? 'flex-1 translate-x-0 opacity-100' : 'pointer-events-none w-0 -translate-x-2 opacity-0'
-              }`}
+        {loggedIn && (
+          <div className="relative px-4">
+            <button
+              aria-expanded={profileMenuOpen}
+              aria-haspopup="menu"
+              className="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left transition hover:bg-white/[0.08]"
+              onClick={() => setProfileMenuOpen((open) => !open)}
+              title={`${displayName} (${membership})`}
+              type="button"
             >
-              <p className="truncate text-xs font-bold text-white">{displayName}</p>
-              <p className="truncate text-[10px] font-medium text-[#38bdf8]">{membership}</p>
-            </div>
-          </button>
-
-          {profileMenuOpen && (
-            <div
-              className="absolute bottom-14 left-4 z-50 w-56 overflow-hidden rounded-2xl border border-white/[0.1] bg-[#141720]/95 shadow-2xl shadow-black/85 backdrop-blur-xl"
-              role="menu"
-            >
-              <div className="border-b border-white/[0.08] px-4 py-3">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#095ae5] to-[#062794] text-xs font-bold text-white ring-1 ring-white/30">
+                {avatarInitial}
+              </span>
+              <div
+                className={`min-w-0 transition-all duration-200 ${
+                  hovered ? 'flex-1 translate-x-0 opacity-100' : 'pointer-events-none w-0 -translate-x-2 opacity-0'
+                }`}
+              >
                 <p className="truncate text-xs font-bold text-white">{displayName}</p>
-                <p className="mt-0.5 text-[10px] font-semibold text-[#38bdf8]">{membership} Plan</p>
+                <p className="truncate text-[10px] font-medium text-[#38bdf8]">{membership}</p>
               </div>
-              {ACCOUNT_LINKS.map((item) => (
-                <button
-                  className="flex w-full items-center gap-3 px-4 py-2.5 text-xs font-medium text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
-                  key={item.label}
-                  onClick={() => {
-                    setProfileMenuOpen(false)
-                    onNavigate?.(item.label)
-                  }}
-                  role="menuitem"
-                  type="button"
-                >
-                  <Icon className="h-3.5 w-3.5 text-slate-400" name={item.icon} />
-                  {item.label}
-                </button>
-              ))}
-              {onLogout && (
-                <div className="border-t border-white/[0.08] p-1.5">
+            </button>
+
+            {profileMenuOpen && (
+              <div
+                className="absolute bottom-14 left-4 z-50 w-56 overflow-hidden rounded-2xl border border-white/[0.1] bg-[#141720]/95 shadow-2xl shadow-black/85 backdrop-blur-xl"
+                role="menu"
+              >
+                <div className="border-b border-white/[0.08] px-4 py-3">
+                  <p className="truncate text-xs font-bold text-white">{displayName}</p>
+                  <p className="mt-0.5 text-[10px] font-semibold text-[#38bdf8]">{membership} Plan</p>
+                </div>
+                {ACCOUNT_LINKS.map((item) => (
                   <button
-                    className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-xs font-bold text-rose-400 transition hover:bg-rose-500/10"
+                    className="flex w-full items-center gap-3 px-4 py-2.5 text-xs font-medium text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
+                    key={item.label}
                     onClick={() => {
                       setProfileMenuOpen(false)
-                      onLogout()
+                      onNavigate?.(item.label)
                     }}
                     role="menuitem"
                     type="button"
                   >
-                    <Icon className="h-3.5 w-3.5" name="logout" />
-                    Log Out
+                    <Icon className="h-3.5 w-3.5 text-slate-400" name={item.icon} />
+                    {item.label}
                   </button>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
+                ))}
+                {onLogout && (
+                  <div className="border-t border-white/[0.08] p-1.5">
+                    <button
+                      className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-xs font-bold text-rose-400 transition hover:bg-rose-500/10"
+                      onClick={() => {
+                        setProfileMenuOpen(false)
+                        onLogout()
+                      }}
+                      role="menuitem"
+                      type="button"
+                    >
+                      <Icon className="h-3.5 w-3.5" name="logout" />
+                      Log Out
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </aside>
 
       {/* Mobile / Tablet Floating Top Bar */}

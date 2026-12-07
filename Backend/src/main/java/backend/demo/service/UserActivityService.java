@@ -734,7 +734,7 @@ public class UserActivityService {
         return storageService.loadAsResource(assetKey + "/hls/" + cleaned);
     }
 
-    public Resource loadGuestPreviewAsset(String assetKey, Long userId) {
+    public Resource loadGuestPreviewAsset(String assetKey) {
         if (assetKey != null && assetKey.startsWith("ep-")) {
             long episodeId;
             try {
@@ -748,21 +748,13 @@ public class UserActivityService {
             Season season = seasonRepo.findById(episode.getSeasonId())
                     .filter(Season::isPublished)
                     .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Season not found"));
-            MediaItem series = mediaRepo.findById(episode.getSeriesId())
+            mediaRepo.findById(episode.getSeriesId())
                     .filter(MediaItem::isAvailableToUsers)
                     .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Series not found"));
-            if (!paymentService.hasMediaAccess(userId, series, isAdminUser(userId))) {
-                throw new ApiException(userId == null ? HttpStatus.UNAUTHORIZED : HttpStatus.FORBIDDEN,
-                        "Subscription or purchase required to preview this series");
-            }
         } else {
             MediaItem media = ensureMediaExists(assetKey);
             if (!media.isAvailableToUsers()) {
                 throw new ApiException(HttpStatus.NOT_FOUND, "Media title is not published");
-            }
-            if (!paymentService.hasMediaAccess(userId, media, isAdminUser(userId))) {
-                throw new ApiException(userId == null ? HttpStatus.UNAUTHORIZED : HttpStatus.FORBIDDEN,
-                        "Subscription or purchase required to preview this title");
             }
         }
         return storageService.loadAsResource(assetKey + "/preview/guest_preview.mp4");

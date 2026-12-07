@@ -1,5 +1,11 @@
 import { cloneElement, useEffect, useId, useRef, useState } from 'react'
 import { catalog } from '../data/catalog.js'
+import {
+  formatDurationInput,
+  isValidDurationInput,
+  splitDurationInput,
+  updateDurationPart,
+} from '../utils/duration.js'
 import Icon from './Icon.jsx'
 
 const steps = [
@@ -132,16 +138,6 @@ function createInitialForm() {
   }
 }
 
-function getRuntimeMinutes(duration) {
-  const value = String(duration || '').trim()
-  if (/^\d+(?:\.\d+)?$/.test(value)) return value
-
-  const hours = Number(value.match(/(\d+(?:\.\d+)?)\s*h/i)?.[1] || 0)
-  const minutes = Number(value.match(/(\d+(?:\.\d+)?)\s*(?:m|min)/i)?.[1] || 0)
-  const totalMinutes = hours * 60 + minutes
-  return totalMinutes > 0 ? String(totalMinutes) : ''
-}
-
 function toLocalDateTimeInputValue(value) {
   if (!value) return ''
   if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return value
@@ -206,7 +202,7 @@ function createFormFromContent(content, defaultKidsFriendly = false) {
     movie: {
       ...defaults.movie,
       ...source.movie,
-      runtime: source.movie?.runtime || (type === 'Movie' ? getRuntimeMinutes(content.duration) : ''),
+      runtime: formatDurationInput(source.movie?.runtime || (type === 'Movie' ? content.duration : '')),
       imdbId: source.movie?.imdbId || (type === 'Movie' ? content.imdb || '' : ''),
       rating: source.movie?.rating || (type === 'Movie' ? content.rating || '' : ''),
       trailerUrl: source.movie?.trailerUrl || (type === 'Movie' ? content.trailerUrl || '' : ''),
@@ -236,7 +232,7 @@ function createFormFromContent(content, defaultKidsFriendly = false) {
               number: episode.number ?? episodeIndex + 1,
               title: episode.title || '',
               description: episode.description || '',
-              runtime: episode.runtime || '',
+              runtime: formatDurationInput(episode.runtime || episode.duration || ''),
               releaseDate: episode.releaseDate || '',
               thumbnail: typeof thumbnail === 'string' ? null : thumbnail || null,
               thumbnailUrl: episode.thumbnailUrl || (typeof thumbnail === 'string' ? thumbnail : ''),
@@ -352,6 +348,37 @@ function Field({ label, htmlFor, required = false, error, hint, children }) {
       })}
       {hint && <p className="mt-1.5 text-[10px] leading-4 text-slate-500">{hint}</p>}
       {error && <p className="mt-1.5 text-[10px] text-red-400" id={errorId}>{error}</p>}
+    </div>
+  )
+}
+
+function DurationFields({ value, onChange, labelPrefix, disabled = false }) {
+  const parts = splitDurationInput(value)
+  const fields = [
+    { label: 'Hours', max: undefined },
+    { label: 'Minutes', max: 59 },
+    { label: 'Seconds', max: 59 },
+  ]
+
+  return (
+    <div className="grid grid-cols-3 gap-2">
+      {fields.map((field, index) => (
+        <label className="min-w-0" key={field.label}>
+          <span className="mb-1 block text-[9px] font-medium text-slate-500">{field.label}</span>
+          <input
+            aria-label={`${labelPrefix} ${field.label.toLowerCase()}`}
+            className={inputClass}
+            disabled={disabled}
+            max={field.max}
+            min="0"
+            onChange={(event) => onChange(updateDurationPart(value, index, event.target.value))}
+            placeholder="0"
+            step="1"
+            type="number"
+            value={parts[index]}
+          />
+        </label>
+      ))}
     </div>
   )
 }
@@ -799,16 +826,16 @@ function EpisodeEditor({
   const titleError = episode.title.trim()
     ? ''
     : error?.title || (localError === 'title' ? 'Episode title is required.' : '')
-  const runtimeError = Number(episode.runtime) > 0
+  const runtimeError = isValidDurationInput(episode.runtime)
     ? ''
-    : error?.runtime || (localError === 'runtime' ? 'Enter a runtime greater than 0.' : '')
+    : error?.runtime || (localError === 'runtime' ? 'Enter a valid runtime using hours, minutes, and seconds.' : '')
 
   function saveEpisode() {
     if (!episode.title.trim()) {
       setLocalError('title')
       return
     }
-    if (!Number.isFinite(Number(episode.runtime)) || Number(episode.runtime) <= 0) {
+    if (!isValidDurationInput(episode.runtime)) {
       setLocalError('runtime')
       return
     }
@@ -901,17 +928,14 @@ function EpisodeEditor({
                 value={episode.title}
               />
             </Field>
-            <Field error={runtimeError} label="Runtime (minutes)" required>
-              <input
-                className={inputClass}
+            <Field error={runtimeError} label="Runtime (H:M:S)" required>
+              <DurationFields
                 disabled={!episode.editing}
-                min="1"
-                onChange={(event) => {
+                labelPrefix="Episode runtime"
+                onChange={(value) => {
                   setLocalError('')
-                  onUpdate({ runtime: event.target.value })
+                  onUpdate({ runtime: value })
                 }}
-                required
-                type="number"
                 value={episode.runtime}
               />
             </Field>
@@ -1552,8 +1576,8 @@ function AddContentForm({
     if (stepIndex === 1 && form.type === 'Movie') {
       const runtimeStr = String(form.movie.runtime ?? '').trim()
       if (mode === 'create' || runtimeStr !== '') {
-        if (!Number.isFinite(Number(runtimeStr)) || Number(runtimeStr) <= 0) {
-          nextErrors.movieRuntime = 'Enter a runtime greater than 0.'
+        if (!isValidDurationInput(runtimeStr)) {
+          nextErrors.movieRuntime = 'Enter a valid runtime using hours, minutes, and seconds.'
         }
       }
     }
@@ -1566,8 +1590,8 @@ function AddContentForm({
           if (!episode.title.trim()) episodeError.title = 'Episode title is required.'
           const epRuntimeStr = String(episode.runtime ?? '').trim()
           if (mode === 'create' || epRuntimeStr !== '') {
-            if (!Number.isFinite(Number(epRuntimeStr)) || Number(epRuntimeStr) <= 0) {
-              episodeError.runtime = 'Enter a runtime greater than 0.'
+            if (!isValidDurationInput(epRuntimeStr)) {
+              episodeError.runtime = 'Enter a valid runtime using hours, minutes, and seconds.'
             }
           }
           if (Object.keys(episodeError).length > 0) {
@@ -1891,14 +1915,10 @@ function AddContentForm({
               <div className="rounded-xl border border-white/[0.07] bg-black/10 p-4">
                 <SectionHeading title="Movie details" />
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <Field error={errors.movieRuntime} label="Runtime (minutes)" required>
-                    <input
-                      className={inputClass}
-                      min="1"
-                      onChange={(event) => updateMovie('runtime', event.target.value)}
-                      placeholder="e.g. 124"
-                      required
-                      type="number"
+                  <Field error={errors.movieRuntime} label="Runtime (H:M:S)" required>
+                    <DurationFields
+                      labelPrefix="Movie runtime"
+                      onChange={(value) => updateMovie('runtime', value)}
                       value={form.movie.runtime}
                     />
                   </Field>

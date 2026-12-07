@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { cineflickApi } from '../api/cineflickApi.js'
+import { formatDurationStorage, parseDurationSeconds } from '../utils/duration.js'
 import { generateIdempotencyKey } from '../utils/paymentState.js'
 import AddContentForm from './AddContentForm.jsx'
 import AdminMediaManager from './AdminMediaManager.jsx'
@@ -481,6 +482,7 @@ function AdminPanel({ currentUserId }) {
     const accessTier = String(formData.access?.type || '').toUpperCase() === 'FREE' ? 'FREE' : 'PREMIUM'
     const kidsFlag = Boolean(formData.kidsFriendly)
     const isFeatured = Boolean(formData.publishing?.featured)
+    const movieRuntimeSeconds = parseDurationSeconds(formData.movie?.runtime)
 
     setSavingContent(true)
     setContentFormError('')
@@ -488,9 +490,8 @@ function AdminPanel({ currentUserId }) {
     setUploadPct(null)
     try {
       if (editingId) {
-        const runtimeNum = Number(formData.movie?.runtime)
         const durationText = type === 'Movie'
-          ? (Number.isFinite(runtimeNum) && runtimeNum > 0 ? `${Math.round(runtimeNum)} min` : existing?.duration)
+          ? (movieRuntimeSeconds > 0 ? formatDurationStorage(formData.movie.runtime) : existing?.duration)
           : undefined
         let latestAssets = await cineflickApi.updateAdminContent(editingId, {
           title: formData.title.trim(),
@@ -575,11 +576,19 @@ function AdminPanel({ currentUserId }) {
                 const ep = srcSeason.episodes[eIdx]
                 if (!ep.title?.trim()) continue
                 const epNum = Number(ep.number) || eIdx + 1
-                const alreadyExists = existingEps.some((ee) => Number(ee.episodeNumber) === epNum)
-                if (alreadyExists) continue
+                const existingEpisode = existingEps.find((ee) => Number(ee.episodeNumber) === epNum)
+                if (existingEpisode) {
+                  const duration = formatDurationStorage(ep.runtime)
+                  if (duration && duration !== formatDurationStorage(existingEpisode.duration)) {
+                    await cineflickApi.updateAdminEpisode(existingEpisode.id, { duration })
+                  }
+                  continue
+                }
                 const epFd = new FormData()
                 epFd.append('title', ep.title.trim())
                 epFd.append('episodeNumber', String(epNum))
+                const duration = formatDurationStorage(ep.runtime)
+                if (duration) epFd.append('duration', duration)
                 if (ep.description) epFd.append('description', ep.description.trim())
                 epFd.append('originalLanguage', ep.originalLanguages?.[0] || langs[0])
                 epFd.append('published', String(isPublished))
@@ -605,8 +614,9 @@ function AdminPanel({ currentUserId }) {
         fd.append('originalLanguage', langs[0])
         fd.append('languages', langs.join(','))
         fd.append('rating', String(rating))
-        if (type === 'Movie' && Number.isFinite(Number(formData.movie?.runtime)) && Number(formData.movie.runtime) > 0) {
-          fd.append('durationMinutes', String(Math.round(Number(formData.movie.runtime))))
+        if (type === 'Movie' && movieRuntimeSeconds > 0) {
+          fd.append('durationMinutes', String(Math.max(1, Math.floor(movieRuntimeSeconds / 60))))
+          fd.append('duration', formatDurationStorage(formData.movie.runtime))
         }
         if (type === 'Series') {
           fd.append('seasons', String(Math.max(1, seasonsList.length)))
@@ -663,6 +673,8 @@ function AdminPanel({ currentUserId }) {
                 const epFd = new FormData()
                 epFd.append('title', ep.title.trim())
                 epFd.append('episodeNumber', String(Number(ep.number) || eIdx + 1))
+                const duration = formatDurationStorage(ep.runtime)
+                if (duration) epFd.append('duration', duration)
                 if (ep.description) epFd.append('description', ep.description.trim())
                 epFd.append('originalLanguage', ep.originalLanguages?.[0] || langs[0])
                 epFd.append('published', String(isPublished))

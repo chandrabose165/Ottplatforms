@@ -1,3 +1,5 @@
+import { parseDurationSeconds } from './duration.js'
+
 export const PLAYBACK_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2]
 export const GUEST_PREVIEW_LIMIT_SECONDS = 30
 
@@ -156,10 +158,7 @@ export function resolveDurationSeconds(duration, explicitDurationSeconds) {
   if (Number.isFinite(explicitDurationSeconds) && explicitDurationSeconds > 0) {
     return Math.round(explicitDurationSeconds)
   }
-  const str = String(duration || '120 min')
-  const hours = Number(str.match(/(\d+)\s*h/i)?.[1] || 0)
-  const minutes = Number(str.match(/(\d+)\s*m(?:in)?/i)?.[1] || 0)
-  return Math.max((hours * 60 + minutes) * 60, 60)
+  return Math.max(parseDurationSeconds(duration || '120 min'), 60)
 }
 
 export function parseVttTimeToSeconds(raw) {
