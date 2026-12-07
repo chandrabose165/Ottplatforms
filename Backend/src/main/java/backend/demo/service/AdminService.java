@@ -47,6 +47,7 @@ public class AdminService {
     private final UserProfileRepository profileRepo;
     private final UserNotificationRepository notificationRepo;
     private final ParentalControlRepository parentalRepo;
+    private final UserPlaybackPreferenceRepository playbackPrefRepo;
     private final VideoQualityRepository qualityRepo;
     private final AudioTrackRepository audioRepo;
     private final SubtitleTrackRepository subtitleRepo;
@@ -78,6 +79,7 @@ public class AdminService {
             UserProfileRepository profileRepo,
             UserNotificationRepository notificationRepo,
             ParentalControlRepository parentalRepo,
+            UserPlaybackPreferenceRepository playbackPrefRepo,
             VideoQualityRepository qualityRepo,
             AudioTrackRepository audioRepo,
             SubtitleTrackRepository subtitleRepo,
@@ -107,6 +109,7 @@ public class AdminService {
         this.profileRepo = profileRepo;
         this.notificationRepo = notificationRepo;
         this.parentalRepo = parentalRepo;
+        this.playbackPrefRepo = playbackPrefRepo;
         this.qualityRepo = qualityRepo;
         this.audioRepo = audioRepo;
         this.subtitleRepo = subtitleRepo;
@@ -1043,6 +1046,7 @@ public class AdminService {
         notificationRepo.deleteAll(notificationRepo.findByUserIdOrderByCreatedAtDesc(id));
         subscriptionRepo.findByUserId(id).ifPresent(subscriptionRepo::delete);
         parentalRepo.findByUserId(id).ifPresent(parentalRepo::delete);
+        playbackPrefRepo.deleteByUserId(id);
         userRepo.deleteById(id);
     }
 
@@ -1148,7 +1152,10 @@ public class AdminService {
         List<PlayerAudioOption> audios = audioRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(assetKey).stream()
                 .map(a -> new PlayerAudioOption(
                         a.getId(), a.getLanguageCode(), a.getLanguageName(), a.getTrackName(),
-                        a.getCodec(), a.getChannels(), a.isOriginalTrack(), a.isDefaultTrack(), a.getStatus()))
+                        a.getCodec(), a.getChannels(), a.isOriginalTrack(), a.isDefaultTrack(), a.getStatus(),
+                        a.isReadyForPlayback(),
+                        a.isReadyForPlayback() ? "/api/playback/" + assetKey + "/hls/a_" + a.getId() + "/index.m3u8" : null,
+                        a.getErrorMessage()))
                 .toList();
         List<PlayerSubtitleOption> subs = subtitleRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(assetKey).stream()
                 .map(s -> new PlayerSubtitleOption(
@@ -1200,7 +1207,10 @@ public class AdminService {
         List<PlayerAudioOption> audios = audioRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(key).stream()
                 .map(a -> new PlayerAudioOption(
                         a.getId(), a.getLanguageCode(), a.getLanguageName(), a.getTrackName(),
-                        a.getCodec(), a.getChannels(), a.isOriginalTrack(), a.isDefaultTrack(), a.getStatus()))
+                        a.getCodec(), a.getChannels(), a.isOriginalTrack(), a.isDefaultTrack(), a.getStatus(),
+                        a.isReadyForPlayback(),
+                        a.isReadyForPlayback() ? "/api/episodes/" + ep.getId() + "/hls/a_" + a.getId() + "/index.m3u8" : null,
+                        a.getErrorMessage()))
                 .toList();
         List<PlayerSubtitleOption> subs = subtitleRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(key).stream()
                 .map(s -> new PlayerSubtitleOption(

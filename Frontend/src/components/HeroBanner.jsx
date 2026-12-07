@@ -94,7 +94,7 @@ function HeroVideoBackdrop({ media, posterUrl, muted, isVisible }) {
       {posterUrl ? (
         <img
           alt=""
-          className="h-full w-full object-cover object-[center_22%] transition-transform duration-700"
+          className="h-full w-full object-cover object-[center_22%] brightness-150 transition-transform duration-700"
           src={posterUrl}
         />
       ) : (
@@ -105,7 +105,7 @@ function HeroVideoBackdrop({ media, posterUrl, muted, isVisible }) {
         <video
           aria-hidden="true"
           autoPlay={isVisible}
-          className={`absolute inset-0 h-full w-full object-cover object-center transition-opacity duration-700 ${
+          className={`absolute inset-0 h-full w-full object-cover object-center brightness-110 transition-opacity duration-700 ${
             playbackState === 'playing' ? 'opacity-100' : 'opacity-0'
           }`}
           loop
@@ -248,43 +248,13 @@ function HeroBanner({ slides = [], favorites = [], onPlay, onFavorite, onSelect 
                 {posterImage && (
                   <img
                     alt=""
-                    className="h-full w-full object-cover object-[center_22%]"
+                    className="h-full w-full object-cover object-[center_22%] brightness-110"
                     loading="lazy"
                     src={posterImage}
                   />
                 )}
               </div>
             )}
-
-            <div
-              aria-hidden="true"
-              className="absolute inset-0 -z-10"
-              style={{
-                background:
-                  'radial-gradient(ellipse 58% 82% at 84% 38%, rgba(185,28,38,0.76) 0%, rgba(127,29,29,0.58) 32%, rgba(69,10,10,0.28) 58%, rgba(15,16,20,0) 82%)',
-              }}
-            />
-            {/* JioHotstar dark cinema left & bottom vignettes */}
-            <div
-              aria-hidden="true"
-              className="absolute inset-0 -z-10"
-              style={{
-                background:
-                  'linear-gradient(90deg, #0f1014 0%, rgba(15,16,20,0.92) 26%, rgba(15,16,20,0.58) 48%, rgba(15,16,20,0.16) 74%, rgba(15,16,20,0) 100%)',
-              }}
-            />
-            <div
-              aria-hidden="true"
-              className="absolute inset-0 -z-10"
-              style={{
-                background:
-                  'linear-gradient(0deg, #0f1014 0%, rgba(15,16,20,0.94) 14%, rgba(15,16,20,0.45) 36%, rgba(15,16,20,0) 68%)',
-              }}
-            />
-            <div
-              aria-hidden="true"
-              className="absolute inset-x-0 top-0 -z-10 h-28 bg-gradient-to-b from-[#0f1014]/70 to-transparent"
-            />
 
             <div className="w-full max-w-[660px] px-5 pb-28 pt-24 sm:px-10 sm:pb-32 lg:pb-36 lg:pl-4 lg:pr-8">
               <div className="mb-3 flex flex-wrap items-center gap-2">

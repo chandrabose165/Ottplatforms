@@ -42,6 +42,7 @@ public class CatalogService {
     private final UserAccountRepository userRepo;
     private final MediaStorageService storageService;
     private final MediaProcessingService processingService;
+    private final UserPlaybackPreferenceService preferenceService;
 
     public CatalogService(
             MediaItemRepository mediaRepo,
@@ -66,7 +67,8 @@ public class CatalogService {
             PaymentService paymentService,
             UserAccountRepository userRepo,
             MediaStorageService storageService,
-            MediaProcessingService processingService) {
+            MediaProcessingService processingService,
+            UserPlaybackPreferenceService preferenceService) {
         this.mediaRepo = mediaRepo;
         this.seasonRepo = seasonRepo;
         this.episodeRepo = episodeRepo;
@@ -90,6 +92,7 @@ public class CatalogService {
         this.userRepo = userRepo;
         this.storageService = storageService;
         this.processingService = processingService;
+        this.preferenceService = preferenceService;
     }
 
     public List<MediaResponse> getCatalog(
@@ -606,9 +609,11 @@ public class CatalogService {
                     : seasonRepo.findById(nextEp.getSeasonId()).map(Season::getSeasonNumber).orElse(null);
         }
 
-        boolean hlsAvailable = ep.getMasterPlaylistPath() != null && !ep.getMasterPlaylistPath().isBlank()
-                && "READY".equalsIgnoreCase(ep.getProcessingStatus());
         List<PlayerQualityOption> qualities = loadQualityOptions(assetKey);
+        boolean hlsAvailable = ep.getMasterPlaylistPath() != null && !ep.getMasterPlaylistPath().isBlank()
+                && !"FAILED".equalsIgnoreCase(ep.getProcessingStatus())
+                && !"NO_VIDEO".equalsIgnoreCase(ep.getProcessingStatus())
+                && !qualities.isEmpty();
         List<PlayerAudioOption> audioTracks = loadAudioOptions(assetKey);
         List<PlayerSubtitleOption> subtitleTracks = loadSubtitleOptions(assetKey, "/api/episodes/" + ep.getId() + "/subtitles.vtt");
 
@@ -621,15 +626,14 @@ public class CatalogService {
 
         List<String> availableAudioLanguages = !audioTracks.isEmpty()
                 ? audioTracks.stream().map(PlayerAudioOption::trackName).toList()
-                : List.of(ep.getOriginalLanguage() != null && !ep.getOriginalLanguage().isBlank()
-                        ? ep.getOriginalLanguage()
-                        : (series.getLanguages().isEmpty() ? "English" : series.getLanguages().get(0)));
+                : List.of();
 
         LinkedHashSet<String> subsSet = new LinkedHashSet<>();
         subsSet.add("Off");
         subtitleTracks.forEach(s -> subsSet.add(s.displayName()));
         List<String> availableSubtitles = List.copyOf(subsSet);
 
+        UserPlaybackPreference accountPref = preferenceService.findEntity(userId);
         String selectedQuality = (record != null && record.getQuality() != null
                 && availableQualities.contains(record.getQuality()))
                 ? record.getQuality()
@@ -638,20 +642,44 @@ public class CatalogService {
                 .filter(PlayerAudioOption::defaultTrack)
                 .map(PlayerAudioOption::trackName)
                 .findFirst()
-                .orElse(availableAudioLanguages.get(0));
-        String selectedAudio = (record != null && record.getAudioLanguage() != null
-                && availableAudioLanguages.contains(record.getAudioLanguage()))
-                ? record.getAudioLanguage()
-                : defaultAudio;
+                .orElse(availableAudioLanguages.isEmpty()
+                        ? (ep.getOriginalLanguage() != null ? ep.getOriginalLanguage() : "English")
+                        : availableAudioLanguages.get(0));
+        String selectedAudio = defaultAudio;
+        if (record != null && record.getAudioLanguage() != null) {
+            selectedAudio = audioTracks.stream()
+                    .filter(a -> a.trackName().equalsIgnoreCase(record.getAudioLanguage())
+                            || a.languageName().equalsIgnoreCase(record.getAudioLanguage())
+                            || a.languageCode().equalsIgnoreCase(record.getAudioLanguage()))
+                    .map(PlayerAudioOption::trackName)
+                    .findFirst()
+                    .orElse(audioTracks.isEmpty() ? record.getAudioLanguage() : defaultAudio);
+        } else if (accountPref != null && accountPref.getPreferredAudioLanguage() != null && !audioTracks.isEmpty()) {
+            selectedAudio = audioTracks.stream()
+                    .filter(a -> a.languageCode().equalsIgnoreCase(accountPref.getPreferredAudioLanguage()))
+                    .map(PlayerAudioOption::trackName)
+                    .findFirst()
+                    .orElse(defaultAudio);
+        }
         String defaultSub = subtitleTracks.stream()
                 .filter(PlayerSubtitleOption::defaultTrack)
                 .map(PlayerSubtitleOption::displayName)
                 .findFirst()
                 .orElse("Off");
-        String selectedSubtitles = (record != null && record.getSubtitles() != null
-                && availableSubtitles.contains(record.getSubtitles()))
-                ? record.getSubtitles()
-                : defaultSub;
+        String selectedSubtitles = defaultSub;
+        if (record != null && record.getSubtitles() != null && availableSubtitles.contains(record.getSubtitles())) {
+            selectedSubtitles = record.getSubtitles();
+        } else if (accountPref != null && accountPref.getPreferredSubtitleLanguage() != null) {
+            if ("off".equalsIgnoreCase(accountPref.getPreferredSubtitleLanguage())) {
+                selectedSubtitles = "Off";
+            } else {
+                selectedSubtitles = subtitleTracks.stream()
+                        .filter(s -> s.languageCode().equalsIgnoreCase(accountPref.getPreferredSubtitleLanguage()))
+                        .map(PlayerSubtitleOption::displayName)
+                        .findFirst()
+                        .orElse(defaultSub);
+            }
+        }
 
         return new EpisodePlaybackStreamResponse(
                 ep.getId(),
@@ -976,8 +1004,11 @@ public class CatalogService {
 
     private EpisodeResponse toEpisodeResponse(Episode ep, ProfileWatchRecord wr) {
         String key = ep.mediaAssetKey();
+        List<PlayerQualityOption> readyQualities = loadQualityOptions(key);
         boolean hlsReady = ep.getMasterPlaylistPath() != null && !ep.getMasterPlaylistPath().isBlank()
-                && "READY".equalsIgnoreCase(ep.getProcessingStatus());
+                && !"FAILED".equalsIgnoreCase(ep.getProcessingStatus())
+                && !"NO_VIDEO".equalsIgnoreCase(ep.getProcessingStatus())
+                && !readyQualities.isEmpty();
         return new EpisodeResponse(
                 ep.getId(),
                 ep.getSeasonId(),
@@ -998,7 +1029,7 @@ public class CatalogService {
                 ep.isPublished(),
                 wr != null ? wr.getProgress() : 0,
                 wr != null ? wr.getElapsedSeconds() : 0,
-                loadQualityOptions(key),
+                readyQualities,
                 loadAudioOptions(key),
                 loadSubtitleOptions(key, "/api/episodes/" + ep.getId() + "/subtitles.vtt"),
                 ep.getIntroStartSeconds(),
@@ -1043,11 +1074,15 @@ public class CatalogService {
     }
 
     private List<PlayerAudioOption> loadAudioOptions(String assetKey) {
-        return audioRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(assetKey).stream()
-                .filter(a -> "READY".equals(a.getStatus()))
+        String hlsPrefix = assetKey.startsWith("ep-")
+                ? "/api/episodes/" + assetKey.substring(3) + "/hls/"
+                : "/api/playback/" + assetKey + "/hls/";
+        return audioRepo.findByMediaIdAndActiveTrueOrderByDefaultTrackDescIdAsc(assetKey).stream()
+                .filter(AudioTrack::isReadyForPlayback)
                 .map(a -> new PlayerAudioOption(
                         a.getId(), a.getLanguageCode(), a.getLanguageName(), a.getTrackName(),
-                        a.getCodec(), a.getChannels(), a.isOriginalTrack(), a.isDefaultTrack(), a.getStatus()))
+                        a.getCodec(), a.getChannels(), a.isOriginalTrack(), a.isDefaultTrack(), a.getStatus(),
+                        true, hlsPrefix + "a_" + a.getId() + "/index.m3u8"))
                 .toList();
     }
 

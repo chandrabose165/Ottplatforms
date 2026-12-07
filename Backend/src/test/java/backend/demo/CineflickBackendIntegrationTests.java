@@ -1,6 +1,7 @@
 package backend.demo;
 
 import static org.hamcrest.Matchers.*;
+import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -35,6 +36,9 @@ class CineflickBackendIntegrationTests {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @Autowired
+    private backend.demo.config.JwtService jwtService;
 
     private MockMvc mockMvc;
 
@@ -153,6 +157,41 @@ class CineflickBackendIntegrationTests {
                                 """))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.subject").value("Stream buffering"));
+
+        // Real JJWT claims, signature tampering rejection, refresh rotation & logout revocation
+        var parsedClaims = jwtService.parseVerifiedClaims(token).orElseThrow();
+        assertEquals("cineflick-api", parsedClaims.getIssuer());
+        assertNotNull(parsedClaims.getId());
+        assertEquals(email, parsedClaims.get("email", String.class));
+
+        String[] jwtParts = token.split("\\.");
+        assertEquals(3, jwtParts.length);
+        String tamperedToken = jwtParts[0] + "." + jwtParts[1] + ".tamperedsignature";
+        mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + tamperedToken))
+                .andExpect(status().isUnauthorized());
+
+        MvcResult refreshRes = mockMvc.perform(post("/api/auth/refresh")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.user.email").value(email))
+                .andExpect(jsonPath("$.token").isNotEmpty())
+                .andReturn();
+        String refreshedToken = (String) objectMapper.readValue(
+                refreshRes.getResponse().getContentAsString(), new TypeReference<Map<String, Object>>() {}).get("token");
+        assertNotEquals(token, refreshedToken);
+
+        // Rotated old token is revoked; new refreshed token succeeds
+        mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + token))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + refreshedToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.user.email").value(email));
+
+        // Logout revokes the refreshed token
+        mockMvc.perform(post("/api/auth/logout").header("Authorization", "Bearer " + refreshedToken))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + refreshedToken))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test

@@ -1,6 +1,7 @@
 package backend.demo.service;
 
 import backend.demo.config.DataSeeder;
+import backend.demo.config.JwtAuthenticationFilter;
 import backend.demo.config.JwtService;
 import backend.demo.dto.AuthDtos.*;
 import backend.demo.dto.CatalogDtos.CreateProfileRequest;
@@ -145,8 +146,7 @@ public class AuthService {
         return new ForgotPasswordResponse(
                 "Password reset code generated for your account.",
                 user.getEmail(),
-                code
-        );
+                code);
     }
 
     @Transactional
@@ -219,6 +219,30 @@ public class AuthService {
         return buildAuthResponse(user, null);
     }
 
+    public void logout(String authorizationHeader) {
+        String token = JwtAuthenticationFilter.extractBearerToken(authorizationHeader);
+        if (token != null) {
+            jwtService.revokeToken(token);
+        }
+    }
+
+    @Transactional
+    public AuthResponse refreshSession(Long userId, String authorizationHeader) {
+        UserAccount user = getUserOrThrow(userId);
+        if (!"Active".equalsIgnoreCase(user.getStatus())) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "Your account has been suspended");
+        }
+        String currentToken = JwtAuthenticationFilter.extractBearerToken(authorizationHeader);
+        boolean remember = currentToken != null && jwtService.parseVerifiedClaims(currentToken)
+                .map(c -> Boolean.TRUE.equals(c.get("remember", Boolean.class)))
+                .orElse(false);
+        if (currentToken != null) {
+            jwtService.revokeToken(currentToken);
+        }
+        String freshToken = jwtService.generateToken(user.getId(), user.getEmail(), user.getRole(), remember);
+        return buildAuthResponse(user, freshToken);
+    }
+
     public List<ProfileResponse> getProfiles(Long userId) {
         getUserOrThrow(userId);
         return profileRepo.findByUserIdOrderByDefaultProfileDescDbIdAsc(userId).stream()
@@ -271,9 +295,12 @@ public class AuthService {
     @Transactional
     public PreferencesResponse updatePreferences(Long userId, UpdatePreferencesRequest request) {
         UserAccount user = getUserOrThrow(userId);
-        if (request.autoplay() != null) user.setAutoplay(request.autoplay());
-        if (request.notifications() != null) user.setNotifications(request.notifications());
-        if (request.dataSaver() != null) user.setDataSaver(request.dataSaver());
+        if (request.autoplay() != null)
+            user.setAutoplay(request.autoplay());
+        if (request.notifications() != null)
+            user.setNotifications(request.notifications());
+        if (request.dataSaver() != null)
+            user.setDataSaver(request.dataSaver());
         user = userRepo.save(user);
         return DtoMapper.toPreferencesResponse(user);
     }
@@ -311,7 +338,6 @@ public class AuthService {
                 DtoMapper.toPreferencesResponse(user),
                 activeSub,
                 favorites,
-                watchCounts
-        );
+                watchCounts);
     }
 }

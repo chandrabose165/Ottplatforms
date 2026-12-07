@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { cineflickApi, getAuthToken, setAuthToken } from './api/cineflickApi.js'
 import { clearPendingCheckout, loadPendingCheckout, resolveUiPaymentState } from './utils/paymentState.js'
+import { clearAllPlaybackResumes, clearPlaybackResume, loadPlaybackResume } from './utils/videoPlayerHelpers.js'
 import { AccountProfilesView, DownloadsView, HelpSupportView, ParentalControlsView, WatchHistoryView } from './components/AccountViews.jsx'
 import AuthPage from './components/AuthPage.jsx'
 import SplashScreen from './components/SplashScreen.jsx'
@@ -28,6 +29,7 @@ const subscriptionPlanKey = 'cineflick.subscriptionPlan'
 const subscriptionExpiryKey = 'cineflick.subscriptionExpiresAt'
 const profileWatchCountsKey = 'cineflick.profileWatchCounts'
 const autoplayNextEpisodeKey = 'cineflick.autoplayNextEpisode'
+const activeProfileKey = 'cineflick.activeProfile'
 const routeByNav = {
   Home: '/home',
   'My Space': '/my-space',
@@ -121,7 +123,7 @@ export default function App() {
   const [selectedMedia, setSelectedMedia] = useState(null)
   const [playingMedia, setPlayingMedia] = useState(null)
   const [pendingGuestPlayback, setPendingGuestPlayback] = useState(null)
-  const [activeProfile, setActiveProfile] = useState('Person')
+  const [activeProfile, setActiveProfile] = useState(() => localStorage.getItem(activeProfileKey) || 'Person')
   const [profileWatchCounts, setProfileWatchCounts] = useState(loadProfileWatchCounts)
   const [subscription, setSubscription] = useState(null)
   const [autoplayNextEpisode, setAutoplayNextEpisode] = useState(
@@ -186,6 +188,12 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem(profileWatchCountsKey, JSON.stringify(profileWatchCounts))
   }, [profileWatchCounts])
+
+  useEffect(() => {
+    if (activeProfile) {
+      localStorage.setItem(activeProfileKey, activeProfile)
+    }
+  }, [activeProfile])
 
   useEffect(() => {
     let cancelled = false
@@ -281,10 +289,13 @@ export default function App() {
             if (!cancelled && Array.isArray(historyList)) {
               const map = {}
               for (const item of historyList) {
-                if (item.media?.id && item.progress > 0) {
+                if (item.media?.id && (item.progress > 0 || item.elapsedSeconds > 0)) {
+                  const localResume = loadPlaybackResume(activeProfile, item.media.id)
+                  const bestElapsed = Math.max(item.elapsedSeconds || 0, localResume?.elapsedSeconds || 0)
+                  const bestProgress = Math.max(item.progress || 0, localResume?.progress || (bestElapsed > 0 ? 1 : 0))
                   map[item.media.id] = {
-                    progress: item.progress,
-                    elapsedSeconds: item.elapsedSeconds || 0,
+                    progress: bestProgress,
+                    elapsedSeconds: bestElapsed,
                     media: item.media,
                     lastWatchedAt: item.lastWatchedAt,
                   }
@@ -376,6 +387,7 @@ export default function App() {
   function removeFromContinueWatching(media) {
     const mediaId = media?.__progressKey || media?.id
     if (!mediaId) return
+    clearPlaybackResume(activeProfile, mediaId)
     setWatchedProgress((prev) => {
       const profileMap = { ...(prev[activeProfile] || {}) }
       delete profileMap[mediaId]
@@ -484,8 +496,19 @@ export default function App() {
     }
     const savedKey = media?.episodeId ? `ep-${media.episodeId}` : media.id
     const saved = watchedProgress[activeProfile]?.[savedKey]
-    setPlayingMedia(saved && !media?.episodeId && !media?.isTrailer
-      ? { ...media, progress: saved.progress, elapsedSeconds: saved.elapsedSeconds }
+    const localSaved = !media?.isTrailer ? loadPlaybackResume(activeProfile, savedKey) : null
+    const bestElapsed = Math.max(
+      Number(saved?.elapsedSeconds || 0),
+      Number(localSaved?.elapsedSeconds || 0),
+      Number(media?.elapsedSeconds || 0),
+    )
+    const bestProgress = Math.max(
+      Number(saved?.progress || 0),
+      Number(localSaved?.progress || 0),
+      Number(media?.progress || 0),
+    )
+    setPlayingMedia(!media?.episodeId && !media?.isTrailer && (bestElapsed > 0 || bestProgress > 0)
+      ? { ...media, progress: bestProgress, elapsedSeconds: bestElapsed }
       : media)
   }
 
@@ -727,10 +750,13 @@ export default function App() {
                 if (Array.isArray(historyList)) {
                   const map = {}
                   for (const item of historyList) {
-                    if (item.media?.id && item.progress > 0) {
+                    if (item.media?.id && (item.progress > 0 || item.elapsedSeconds > 0)) {
+                      const localResume = loadPlaybackResume(profile, item.media.id)
+                      const bestElapsed = Math.max(item.elapsedSeconds || 0, localResume?.elapsedSeconds || 0)
+                      const bestProgress = Math.max(item.progress || 0, localResume?.progress || (bestElapsed > 0 ? 1 : 0))
                       map[item.media.id] = {
-                        progress: item.progress,
-                        elapsedSeconds: item.elapsedSeconds || 0,
+                        progress: bestProgress,
+                        elapsedSeconds: bestElapsed,
                         media: item.media,
                         lastWatchedAt: item.lastWatchedAt,
                       }
@@ -925,6 +951,9 @@ export default function App() {
     localStorage.removeItem(subscriptionPlanKey)
     localStorage.removeItem(subscriptionExpiryKey)
     localStorage.removeItem(profileWatchCountsKey)
+    localStorage.removeItem(activeProfileKey)
+    clearAllPlaybackResumes()
+    setActiveProfile('Person')
     setCurrentUser(null)
     setFavorites([])
     setFavoriteItems([])

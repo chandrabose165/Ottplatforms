@@ -6,6 +6,7 @@ import backend.demo.dto.CatalogDtos.*;
 import backend.demo.dto.FeatureDtos.*;
 import backend.demo.service.AdminService;
 import backend.demo.service.CatalogService;
+import backend.demo.service.UserActivityService;
 import jakarta.validation.Valid;
 import java.util.Arrays;
 import java.util.List;
@@ -21,10 +22,15 @@ public class MovieController {
 
     private final CatalogService catalogService;
     private final AdminService adminService;
+    private final UserActivityService activityService;
 
-    public MovieController(CatalogService catalogService, AdminService adminService) {
+    public MovieController(
+            CatalogService catalogService,
+            AdminService adminService,
+            UserActivityService activityService) {
         this.catalogService = catalogService;
         this.adminService = adminService;
+        this.activityService = activityService;
     }
 
     private static final List<String> MOVIE_GENRES = List.of(
@@ -67,6 +73,33 @@ public class MovieController {
             @PathVariable String id,
             @RequestParam(required = false, defaultValue = "Person") String profileId) {
         return ResponseEntity.ok(catalogService.getMediaDetails(id, SecurityUtils.optionalUserId(), profileId));
+    }
+
+    @GetMapping("/{movieId}/audio-tracks")
+    public ResponseEntity<MovieAudioTracksResponse> getMovieAudioTracks(
+            @PathVariable String movieId,
+            @RequestParam(required = false, defaultValue = "Person") String profileId) {
+        return ResponseEntity.ok(activityService.getMovieAudioTracks(
+                movieId, SecurityUtils.optionalUserId(), profileId));
+    }
+
+    @GetMapping("/{movieId}/subtitles")
+    public ResponseEntity<MovieSubtitleTracksResponse> getMovieSubtitles(
+            @PathVariable String movieId,
+            @RequestParam(required = false, defaultValue = "Person") String profileId) {
+        return ResponseEntity.ok(activityService.getMovieSubtitleTracks(
+                movieId, SecurityUtils.optionalUserId(), profileId));
+    }
+
+    @GetMapping("/{movieId}/stream")
+    public ResponseEntity<PlaybackStreamResponse> getMovieStream(
+            @PathVariable String movieId,
+            @RequestParam(required = false, defaultValue = "Person") String profileId,
+            @RequestParam(required = false) String quality,
+            @RequestParam(required = false) String audio,
+            @RequestParam(required = false) String subs) {
+        return ResponseEntity.ok(activityService.getPlaybackStream(
+                SecurityUtils.optionalUserId(), movieId, profileId, quality, audio, subs));
     }
 
     @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

@@ -2,6 +2,26 @@ import { useEffect, useState } from 'react'
 import { cineflickApi, getAuthToken } from '../api/cineflickApi.js'
 import SubscriptionManagementView from './SubscriptionManagementView.jsx'
 
+const AUDIO_LANGUAGE_OPTIONS = [
+  { code: '', label: 'Movie Default' },
+  { code: 'te', label: 'Telugu' },
+  { code: 'hi', label: 'Hindi' },
+  { code: 'ta', label: 'Tamil' },
+  { code: 'ml', label: 'Malayalam' },
+  { code: 'kn', label: 'Kannada' },
+  { code: 'en', label: 'English' },
+]
+
+const SUBTITLE_LANGUAGE_OPTIONS = [
+  { code: 'off', label: 'Off' },
+  { code: 'te', label: 'Telugu' },
+  { code: 'hi', label: 'Hindi' },
+  { code: 'ta', label: 'Tamil' },
+  { code: 'ml', label: 'Malayalam' },
+  { code: 'kn', label: 'Kannada' },
+  { code: 'en', label: 'English' },
+]
+
 const initialPreferences = {
   autoplay: true,
   notifications: true,
@@ -42,6 +62,8 @@ function SettingsPage({
   onSubscribe,
 }) {
   const [localPreferences, setLocalPreferences] = useState(initialPrefs || initialPreferences)
+  const [playbackPrefs, setPlaybackPrefs] = useState({ audioLanguage: '', subtitleLanguage: 'off' })
+  const [playbackPrefSaved, setPlaybackPrefSaved] = useState(false)
   const [showPlans, setShowPlans] = useState(false)
   const preferences = initialPrefs || localPreferences
   const displayName = user?.name || 'Varisa Chandrabose'
@@ -65,6 +87,16 @@ function SettingsPage({
         }
       })
       .catch(() => {})
+    cineflickApi.getPlaybackPreferences()
+      .then((res) => {
+        if (!cancelled && res) {
+          setPlaybackPrefs({
+            audioLanguage: res.audioLanguage || '',
+            subtitleLanguage: res.subtitleLanguage || 'off',
+          })
+        }
+      })
+      .catch(() => {})
     return () => { cancelled = true }
   }, [onPreferencesChange])
 
@@ -74,6 +106,20 @@ function SettingsPage({
     onPreferencesChange?.(next)
     if (getAuthToken()) {
       cineflickApi.updatePreferences(next).catch(() => {})
+    }
+  }
+
+  function updateLanguagePreference(patch) {
+    const next = { ...playbackPrefs, ...patch }
+    setPlaybackPrefs(next)
+    setPlaybackPrefSaved(false)
+    if (getAuthToken()) {
+      cineflickApi.updatePlaybackPreferences({
+        audioLanguage: next.audioLanguage || '',
+        subtitleLanguage: next.subtitleLanguage || 'off',
+      })
+        .then(() => setPlaybackPrefSaved(true))
+        .catch(() => {})
     }
   }
 
@@ -167,6 +213,58 @@ function SettingsPage({
               </button>
             </div>
           ))}
+        </div>
+
+        <div className="mt-6 border-t border-white/[0.08] pt-5">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-xs font-bold text-white">Default audio & subtitle languages</h3>
+              <p className="mt-0.5 text-[10px] text-slate-500">
+                Applied automatically when a movie supports your preferred language.
+              </p>
+            </div>
+            {playbackPrefSaved && (
+              <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                Saved
+              </span>
+            )}
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block">
+              <span className="mb-1.5 block text-[10px] font-semibold text-slate-400">
+                Preferred Audio Language
+              </span>
+              <select
+                aria-label="Preferred Audio Language"
+                className="h-10 w-full rounded-xl border border-white/10 bg-[#151722] px-3 text-xs text-white outline-none focus:border-blue-500"
+                onChange={(e) => updateLanguagePreference({ audioLanguage: e.target.value })}
+                value={playbackPrefs.audioLanguage}
+              >
+                {AUDIO_LANGUAGE_OPTIONS.map((opt) => (
+                  <option key={opt.code || 'default'} value={opt.code}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="mb-1.5 block text-[10px] font-semibold text-slate-400">
+                Preferred Subtitle Language
+              </span>
+              <select
+                aria-label="Preferred Subtitle Language"
+                className="h-10 w-full rounded-xl border border-white/10 bg-[#151722] px-3 text-xs text-white outline-none focus:border-blue-500"
+                onChange={(e) => updateLanguagePreference({ subtitleLanguage: e.target.value })}
+                value={playbackPrefs.subtitleLanguage}
+              >
+                {SUBTITLE_LANGUAGE_OPTIONS.map((opt) => (
+                  <option key={opt.code} value={opt.code}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
         </div>
       </section>
       <div className="lg:col-span-2">

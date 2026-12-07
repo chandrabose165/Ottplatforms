@@ -94,6 +94,81 @@ export function saveGuestPreviewProgress(assetKey, progress, storage) {
   }
 }
 
+const PLAYBACK_RESUME_PREFIX = 'cineflick.playbackResume.'
+
+function playbackResumeKey(profileId, assetKey) {
+  const safeProfile = encodeURIComponent(String(profileId || 'Person'))
+  const safeAsset = encodeURIComponent(String(assetKey))
+  return `${PLAYBACK_RESUME_PREFIX}${safeProfile}.${safeAsset}`
+}
+
+export function loadPlaybackResume(profileId, assetKey, storage) {
+  if (!assetKey) return null
+  const targetStorage = resolveGuestPreviewStorage(storage)
+  if (!targetStorage) return null
+  try {
+    const raw = targetStorage.getItem(playbackResumeKey(profileId, assetKey))
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    const elapsedSeconds = Number(parsed?.elapsedSeconds)
+    const progress = Number(parsed?.progress)
+    if (!Number.isFinite(elapsedSeconds) || elapsedSeconds <= 0) return null
+    return {
+      elapsedSeconds: Math.floor(elapsedSeconds),
+      progress: Number.isFinite(progress) && progress > 0 ? Math.min(100, Math.round(progress)) : 1,
+      updatedAt: Number(parsed?.updatedAt) || 0,
+    }
+  } catch {
+    return null
+  }
+}
+
+export function savePlaybackResume(profileId, assetKey, { elapsedSeconds, progress }, storage) {
+  if (!assetKey) return
+  const targetStorage = resolveGuestPreviewStorage(storage)
+  if (!targetStorage) return
+  const sec = Math.floor(Number(elapsedSeconds) || 0)
+  if (sec <= 0) return
+  try {
+    targetStorage.setItem(
+      playbackResumeKey(profileId, assetKey),
+      JSON.stringify({
+        elapsedSeconds: sec,
+        progress: Math.max(1, Math.min(100, Math.round(Number(progress) || 1))),
+        updatedAt: Date.now(),
+      }),
+    )
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function clearPlaybackResume(profileId, assetKey, storage) {
+  if (!assetKey) return
+  const targetStorage = resolveGuestPreviewStorage(storage)
+  if (!targetStorage) return
+  try {
+    targetStorage.removeItem(playbackResumeKey(profileId, assetKey))
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function clearAllPlaybackResumes(storage) {
+  const targetStorage = resolveGuestPreviewStorage(storage)
+  if (!targetStorage) return
+  try {
+    const keys = []
+    for (let i = 0; i < targetStorage.length; i += 1) {
+      const k = targetStorage.key(i)
+      if (k && k.startsWith(PLAYBACK_RESUME_PREFIX)) keys.push(k)
+    }
+    keys.forEach((k) => targetStorage.removeItem(k))
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export const SUBTITLE_FONT_SIZES = {
   small: { label: 'Small', className: 'text-xs sm:text-sm' },
   medium: { label: 'Medium', className: 'text-sm sm:text-base' },
@@ -243,4 +318,79 @@ export function formatQualityOptionLabel(qualityLabel, qualitiesMeta = [], activ
     ? qualitiesMeta.find((item) => item.qualityLabel === qualityLabel)
     : null
   return meta?.displayLabel || qualityLabel
+}
+
+export function isAudioTrackPlayable(track) {
+  if (!track || typeof track !== 'object') return false
+  if (track.available === false) return false
+  const status = String(track.status || track.processingStatus || 'READY').toUpperCase()
+  return status === 'READY' || status === 'COMPLETED'
+}
+
+export function resolvePlayableAudioTracks(streamInfo) {
+  const raw = Array.isArray(streamInfo?.audioTracks) ? streamInfo.audioTracks : []
+  return raw.filter(isAudioTrackPlayable)
+}
+
+export function findMatchingAudioOption(audioTracks = [], selector) {
+  if (!Array.isArray(audioTracks) || audioTracks.length === 0 || !selector) return null
+  const needle = String(selector).trim().toLowerCase()
+  if (!needle) return null
+  return audioTracks.find((track) => {
+    const code = String(track.languageCode || '').trim().toLowerCase()
+    const name = String(track.languageName || '').trim().toLowerCase()
+    const label = String(track.trackName || '').trim().toLowerCase()
+    return label === needle || name === needle || code === needle
+  }) || null
+}
+
+export function findMatchingHlsAudioTrackIndex(hlsAudioTracks = [], targetSelector, audioTracksMeta = []) {
+  if (!Array.isArray(hlsAudioTracks) || hlsAudioTracks.length === 0 || !targetSelector) return -1
+  const needle = String(targetSelector).trim().toLowerCase()
+  const metaTrack = findMatchingAudioOption(audioTracksMeta, targetSelector)
+  const metaTrackName = String(metaTrack?.trackName || '').trim().toLowerCase()
+  const metaLangCode = String(metaTrack?.languageCode || '').trim().toLowerCase()
+  const metaLangName = String(metaTrack?.languageName || '').trim().toLowerCase()
+
+  return hlsAudioTracks.findIndex((track) => {
+    const tName = String(track?.name || '').trim().toLowerCase()
+    const tLang = String(track?.lang || '').trim().toLowerCase()
+    if (tName && (tName === needle || (metaTrackName && tName === metaTrackName) || (metaLangName && tName === metaLangName))) {
+      return true
+    }
+    if (tLang && (tLang === needle || (metaLangCode && tLang === metaLangCode))) {
+      return true
+    }
+    return false
+  })
+}
+
+export function findMatchingNativeAudioTrackIndex(nativeAudioTracks, targetSelector, audioTracksMeta = []) {
+  if (!nativeAudioTracks || nativeAudioTracks.length === 0 || !targetSelector) return -1
+  const needle = String(targetSelector).trim().toLowerCase()
+  const metaTrack = findMatchingAudioOption(audioTracksMeta, targetSelector)
+  const metaTrackName = String(metaTrack?.trackName || '').trim().toLowerCase()
+  const metaLangCode = String(metaTrack?.languageCode || '').trim().toLowerCase()
+  const metaLangName = String(metaTrack?.languageName || '').trim().toLowerCase()
+
+  for (let i = 0; i < nativeAudioTracks.length; i += 1) {
+    const track = nativeAudioTracks[i]
+    const label = String(track?.label || '').trim().toLowerCase()
+    const lang = String(track?.language || '').trim().toLowerCase()
+    if (label && (label === needle || (metaTrackName && label === metaTrackName) || (metaLangName && label === metaLangName))) {
+      return i
+    }
+    if (lang && (lang === needle || (metaLangCode && lang === metaLangCode))) {
+      return i
+    }
+  }
+  return -1
+}
+
+export function resolveAudioLanguageDisplayLabel(audioTracksMeta = [], selectedAudio) {
+  const matched = findMatchingAudioOption(audioTracksMeta, selectedAudio)
+  if (matched) {
+    return matched.languageName || matched.trackName || selectedAudio
+  }
+  return selectedAudio || 'Original'
 }

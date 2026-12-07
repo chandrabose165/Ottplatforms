@@ -351,7 +351,68 @@ public final class CatalogDtos {
             String channels,
             boolean originalTrack,
             boolean defaultTrack,
-            String status) {
+            String status,
+            boolean available,
+            String audioPlaylistUrl,
+            String errorMessage) {
+        public PlayerAudioOption(
+                Long id,
+                String languageCode,
+                String languageName,
+                String trackName,
+                String codec,
+                String channels,
+                boolean originalTrack,
+                boolean defaultTrack,
+                String status) {
+            this(id, languageCode, languageName, trackName, codec, channels, originalTrack, defaultTrack, status,
+                    "READY".equalsIgnoreCase(status) || "COMPLETED".equalsIgnoreCase(status), null, null);
+        }
+
+        public PlayerAudioOption(
+                Long id,
+                String languageCode,
+                String languageName,
+                String trackName,
+                String codec,
+                String channels,
+                boolean originalTrack,
+                boolean defaultTrack,
+                String status,
+                boolean available,
+                String audioPlaylistUrl) {
+            this(id, languageCode, languageName, trackName, codec, channels, originalTrack, defaultTrack, status,
+                    available, audioPlaylistUrl, null);
+        }
+    }
+
+    public record AdminAudioTrackItem(
+            Long id,
+            String movieId,
+            String languageCode,
+            String languageName,
+            String trackName,
+            String codec,
+            String channels,
+            Integer durationSeconds,
+            boolean isDefault,
+            boolean originalTrack,
+            String processingStatus,
+            String errorMessage,
+            String manifestReference,
+            Instant createdAt,
+            Instant updatedAt) {
+    }
+
+    public record AdminAudioTracksStatusResponse(
+            String movieId,
+            String movieProcessingStatus,
+            int totalTracks,
+            int readyCount,
+            int processingCount,
+            int failedCount,
+            List<String> availableLanguages,
+            List<AdminAudioTrackItem> tracks) {
     }
 
     public record PlayerSubtitleOption(
@@ -362,6 +423,53 @@ public final class CatalogDtos {
             String subtitleFormat,
             boolean defaultTrack,
             String subtitleUrl) {
+    }
+
+    public record MovieAudioTrackItem(
+            Long id,
+            String languageCode,
+            String languageName,
+            String trackName,
+            String codec,
+            String channels,
+            boolean isDefault,
+            boolean originalTrack,
+            boolean available,
+            String processingStatus,
+            String audioPlaylistUrl) {
+    }
+
+    public record MovieAudioTracksResponse(
+            String movieId,
+            String defaultLanguageCode,
+            List<MovieAudioTrackItem> audioTracks) {
+    }
+
+    public record MovieSubtitleTrackItem(
+            Long id,
+            String languageCode,
+            String languageName,
+            String displayName,
+            String subtitleFormat,
+            boolean isDefault,
+            boolean available,
+            String subtitleUrl) {
+    }
+
+    public record MovieSubtitleTracksResponse(
+            String movieId,
+            List<MovieSubtitleTrackItem> subtitleTracks) {
+    }
+
+    public record UserPlaybackPreferenceRequest(
+            String audioLanguage,
+            String subtitleLanguage) {
+    }
+
+    public record UserPlaybackPreferenceResponse(
+            String audioLanguage,
+            String subtitleLanguage,
+            Instant updatedAt) {
     }
 
     public record PlaybackStreamResponse(
@@ -382,6 +490,7 @@ public final class CatalogDtos {
             List<String> availableQualities,
             List<PlayerQualityOption> qualities,
             String selectedAudio,
+            String selectedAudioCode,
             AudioTrackInfo audioInfo,
             List<String> availableAudioLanguages,
             List<PlayerAudioOption> audioTracks,

@@ -877,7 +877,7 @@ function AdminPanel({ currentUserId }) {
                         }}
                         type="button"
                       >
-                        Media
+                        {item.type === 'Series' ? 'Media' : 'Media & Audio'}
                       </button>
                       {item.type === 'Series' && (
                         <button

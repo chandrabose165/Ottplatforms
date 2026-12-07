@@ -44,8 +44,14 @@ public class SubtitleTrack {
     @Column(nullable = false, length = 30)
     private String status = "READY";
 
+    @Column(name = "is_active", nullable = false, columnDefinition = "boolean default true")
+    private boolean active = true;
+
     @Column(nullable = false)
     private Instant createdAt = Instant.now();
+
+    @Column
+    private Instant updatedAt = Instant.now();
 
     public Long getId() {
         return id;
@@ -125,6 +131,16 @@ public class SubtitleTrack {
 
     public void setStatus(String status) {
         this.status = status;
+        this.updatedAt = Instant.now();
+    }
+
+    public boolean isActive() {
+        return active;
+    }
+
+    public void setActive(boolean active) {
+        this.active = active;
+        this.updatedAt = Instant.now();
     }
 
     public Instant getCreatedAt() {
@@ -133,5 +149,13 @@ public class SubtitleTrack {
 
     public void setCreatedAt(Instant createdAt) {
         this.createdAt = createdAt;
+    }
+
+    public Instant getUpdatedAt() {
+        return updatedAt;
+    }
+
+    public void setUpdatedAt(Instant updatedAt) {
+        this.updatedAt = updatedAt;
     }
 }

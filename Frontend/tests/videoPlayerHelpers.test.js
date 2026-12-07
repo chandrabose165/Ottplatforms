@@ -4,15 +4,25 @@ import { cineflickApi, setAuthToken } from "../src/api/cineflickApi.js";
 import {
   PLAYBACK_SPEEDS,
   GUEST_PREVIEW_LIMIT_SECONDS,
+  clearAllPlaybackResumes,
+  clearPlaybackResume,
   findActiveSubtitleCue,
+  findMatchingAudioOption,
+  findMatchingHlsAudioTrackIndex,
+  findMatchingNativeAudioTrackIndex,
   formatPlayerTime,
   formatQualityOptionLabel,
+  isAudioTrackPlayable,
   loadGuestPreviewProgress,
+  loadPlaybackResume,
   loadSubtitleStyle,
   parseWebVttCues,
   resolveActiveSkipSegment,
+  resolveAudioLanguageDisplayLabel,
   resolveDurationSeconds,
+  resolvePlayableAudioTracks,
   saveGuestPreviewProgress,
+  savePlaybackResume,
   saveSubtitleStyle,
 } from "../src/utils/videoPlayerHelpers.js";
 
@@ -221,4 +231,121 @@ test("cineflickApi.updateEpisodeTracks saves episode audio/quality/subtitle pref
     globalThis.fetch = originalFetch;
     globalThis.localStorage = originalLocalStorage;
   }
+});
+
+test("multi-audio helpers filter only genuinely ready tracks and match hls.js & Safari tracks accurately", () => {
+  const streamInfo = {
+    audioTracks: [
+      { id: 1, languageCode: "te", languageName: "Telugu", trackName: "Telugu (Original)", status: "READY", available: true },
+      { id: 2, languageCode: "hi", languageName: "Hindi", trackName: "Hindi", status: "READY", available: true },
+      { id: 3, languageCode: "ta", languageName: "Tamil", trackName: "Tamil", status: "PROCESSING", available: false },
+      { id: 4, languageCode: "kn", languageName: "Kannada", trackName: "Kannada", status: "FAILED", available: false },
+    ],
+  };
+
+  const playable = resolvePlayableAudioTracks(streamInfo);
+  assert.equal(playable.length, 2);
+  assert.deepEqual(playable.map((t) => t.languageCode), ["te", "hi"]);
+  assert.equal(isAudioTrackPlayable({ status: "PENDING" }), false);
+  assert.equal(isAudioTrackPlayable({ status: "READY", available: true }), true);
+
+  assert.equal(findMatchingAudioOption(playable, "hi")?.languageName, "Hindi");
+  assert.equal(findMatchingAudioOption(playable, "Telugu (Original)")?.languageCode, "te");
+  assert.equal(resolveAudioLanguageDisplayLabel(playable, "Telugu (Original)"), "Telugu");
+
+  const hlsTracks = [
+    { id: 0, name: "Telugu (Original)", lang: "te" },
+    { id: 1, name: "Hindi", lang: "hi" },
+  ];
+  assert.equal(findMatchingHlsAudioTrackIndex(hlsTracks, "hi", playable), 1);
+  assert.equal(findMatchingHlsAudioTrackIndex(hlsTracks, "Telugu", playable), 0);
+  assert.equal(findMatchingHlsAudioTrackIndex(hlsTracks, "ml", playable), -1);
+
+  const safariTracks = [
+    { label: "Telugu (Original)", language: "te", enabled: true },
+    { label: "Hindi", language: "hi", enabled: false },
+  ];
+  assert.equal(findMatchingNativeAudioTrackIndex(safariTracks, "Hindi", playable), 1);
+  assert.equal(findMatchingNativeAudioTrackIndex(safariTracks, "te", playable), 0);
+});
+
+test("cineflickApi exposes movie audio-tracks, stream, subtitles, and user playback-preferences endpoints", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalLocalStorage = globalThis.localStorage;
+  const calls = [];
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  };
+  globalThis.fetch = async (url, init = {}) => {
+    calls.push({ url: String(url), init });
+    return new Response(JSON.stringify({ ok: true }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+  try {
+    setAuthToken("viewer-jwt");
+    await cineflickApi.getMovieAudioTracks("mov-101", "Person");
+    await cineflickApi.getMovieSubtitles("mov-101", "Person");
+    await cineflickApi.getMovieStream("mov-101", { profileId: "Person", audio: "hi" });
+    await cineflickApi.getPlaybackPreferences();
+    await cineflickApi.updatePlaybackPreferences({ audioLanguage: "hi", subtitleLanguage: "en" });
+
+    assert.equal(calls.length, 5);
+    assert.ok(calls[0].url.includes("/movies/mov-101/audio-tracks"));
+    assert.ok(calls[1].url.includes("/movies/mov-101/subtitles"));
+    assert.ok(calls[2].url.includes("/movies/mov-101/stream"));
+    assert.ok(calls[2].url.includes("audio=hi"));
+    assert.ok(calls[3].url.endsWith("/users/me/playback-preferences"));
+    assert.equal(calls[4].init.method, "PUT");
+    assert.equal(calls[4].init.body, JSON.stringify({ audioLanguage: "hi", subtitleLanguage: "en" }));
+
+    await cineflickApi.getAdminMovieAudioTracks("mov-101");
+    await cineflickApi.getAdminMovieAudioStatus("mov-101");
+    await cineflickApi.deleteAdminMovieAudioTrack("mov-101", 7);
+    await cineflickApi.retryAdminMovieAudioTrack("mov-101", 7);
+    assert.equal(calls.length, 9);
+    assert.ok(calls[5].url.endsWith("/admin/movies/mov-101/audio-tracks"));
+    assert.ok(calls[6].url.endsWith("/admin/movies/mov-101/audio-tracks/status"));
+    assert.equal(calls[7].init.method, "DELETE");
+    assert.ok(calls[7].url.endsWith("/admin/movies/mov-101/audio-tracks/7"));
+    assert.equal(calls[8].init.method, "POST");
+    assert.ok(calls[8].url.endsWith("/admin/movies/mov-101/audio-tracks/7/retry"));
+  } finally {
+    setAuthToken("");
+    globalThis.fetch = originalFetch;
+    globalThis.localStorage = originalLocalStorage;
+  }
+});
+
+test("playback resume helpers persist per-profile timestamps across sessions and clear cleanly on reset/logout", () => {
+  const store = new Map();
+  const mockStorage = {
+    get length() { return store.size; },
+    key: (i) => Array.from(store.keys())[i] ?? null,
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  };
+
+  savePlaybackResume("Person", "admin-101", { elapsedSeconds: 325, progress: 18 }, mockStorage);
+  savePlaybackResume("Person", "admin-202", { elapsedSeconds: 90, progress: 5 }, mockStorage);
+
+  const restoredA = loadPlaybackResume("Person", "admin-101", mockStorage);
+  assert.equal(restoredA.elapsedSeconds, 325);
+  assert.equal(restoredA.progress, 18);
+
+  const restoredB = loadPlaybackResume("Person", "admin-202", mockStorage);
+  assert.equal(restoredB.elapsedSeconds, 90);
+  assert.equal(restoredB.progress, 5);
+
+  clearPlaybackResume("Person", "admin-101", mockStorage);
+  assert.equal(loadPlaybackResume("Person", "admin-101", mockStorage), null);
+  assert.equal(loadPlaybackResume("Person", "admin-202", mockStorage).elapsedSeconds, 90);
+
+  clearAllPlaybackResumes(mockStorage);
+  assert.equal(loadPlaybackResume("Person", "admin-202", mockStorage), null);
 });

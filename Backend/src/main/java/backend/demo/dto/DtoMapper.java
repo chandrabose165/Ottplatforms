@@ -58,7 +58,8 @@ public final class DtoMapper {
     public static MediaResponse toMediaResponse(MediaItem m, int effectiveProgress, boolean useFeaturedImage) {
         String img = useFeaturedImage && m.getFeaturedImage() != null ? m.getFeaturedImage() : m.getImage();
         boolean hlsReady = m.getMasterPlaylistPath() != null && !m.getMasterPlaylistPath().isBlank()
-                && "READY".equalsIgnoreCase(m.getProcessingStatus());
+                && !"FAILED".equalsIgnoreCase(m.getProcessingStatus())
+                && !"NO_VIDEO".equalsIgnoreCase(m.getProcessingStatus());
         return new MediaResponse(
                 m.getId(),
                 m.getTitle(),

@@ -38,8 +38,10 @@ public class UserActivityService {
     private final AudioTrackRepository audioRepo;
     private final SubtitleTrackRepository subtitleRepo;
     private final MediaStorageService storageService;
+    private final FfmpegMediaService ffmpegService;
     private final ParentalPolicyService parentalPolicy;
     private final PaymentService paymentService;
+    private final UserPlaybackPreferenceService preferenceService;
 
     public UserActivityService(
             MediaItemRepository mediaRepo,
@@ -59,8 +61,10 @@ public class UserActivityService {
             AudioTrackRepository audioRepo,
             SubtitleTrackRepository subtitleRepo,
             MediaStorageService storageService,
+            FfmpegMediaService ffmpegService,
             ParentalPolicyService parentalPolicy,
-            PaymentService paymentService) {
+            PaymentService paymentService,
+            UserPlaybackPreferenceService preferenceService) {
         this.mediaRepo = mediaRepo;
         this.episodeRepo = episodeRepo;
         this.seasonRepo = seasonRepo;
@@ -78,8 +82,10 @@ public class UserActivityService {
         this.audioRepo = audioRepo;
         this.subtitleRepo = subtitleRepo;
         this.storageService = storageService;
+        this.ffmpegService = ffmpegService;
         this.parentalPolicy = parentalPolicy;
         this.paymentService = paymentService;
+        this.preferenceService = preferenceService;
     }
 
     public FavoritesResponse getFavorites(Long userId) {
@@ -223,6 +229,60 @@ public class UserActivityService {
         );
     }
 
+    public MovieAudioTracksResponse getMovieAudioTracks(String movieId, Long userId, String profileIdParam) {
+        MediaItem media = ensureMediaExists(movieId);
+        String profileId = resolveProfileId(profileIdParam);
+        enforceParentalIfRealMedia(media, userId, profileId);
+
+        List<AudioTrack> readyTracks = loadReadyAudioTracks(media.getId());
+        String defaultCode = readyTracks.stream()
+                .filter(AudioTrack::isDefaultTrack)
+                .map(AudioTrack::getLanguageCode)
+                .findFirst()
+                .orElse(readyTracks.isEmpty() ? null : readyTracks.get(0).getLanguageCode());
+
+        List<MovieAudioTrackItem> items = readyTracks.stream()
+                .map(a -> new MovieAudioTrackItem(
+                        a.getId(),
+                        a.getLanguageCode(),
+                        a.getLanguageName(),
+                        a.getTrackName(),
+                        a.getCodec(),
+                        a.getChannels(),
+                        a.isDefaultTrack(),
+                        a.isOriginalTrack(),
+                        true,
+                        a.getStatus(),
+                        "/api/playback/" + media.getId() + "/hls/a_" + a.getId() + "/index.m3u8"))
+                .toList();
+
+        return new MovieAudioTracksResponse(media.getId(), defaultCode, items);
+    }
+
+    public MovieSubtitleTracksResponse getMovieSubtitleTracks(String movieId, Long userId, String profileIdParam) {
+        MediaItem media = ensureMediaExists(movieId);
+        String profileId = resolveProfileId(profileIdParam);
+        enforceParentalIfRealMedia(media, userId, profileId);
+
+        List<SubtitleTrack> readySubs = subtitleRepo.findByMediaIdAndActiveTrueOrderByDefaultTrackDescIdAsc(media.getId())
+                .stream()
+                .filter(s -> "READY".equalsIgnoreCase(s.getStatus()))
+                .toList();
+        List<MovieSubtitleTrackItem> items = readySubs.stream()
+                .map(s -> new MovieSubtitleTrackItem(
+                        s.getId(),
+                        s.getLanguageCode(),
+                        s.getLanguageName(),
+                        s.getDisplayName(),
+                        s.getSubtitleFormat(),
+                        s.isDefaultTrack(),
+                        true,
+                        "/api/playback/" + media.getId() + "/subtitles.vtt?lang=" + s.getLanguageCode()))
+                .toList();
+
+        return new MovieSubtitleTracksResponse(media.getId(), items);
+    }
+
     public PlaybackStreamResponse getPlaybackStream(
             Long userId, String mediaId, String profileIdParam,
             String qualityParam, String audioParam, String subsParam) {
@@ -232,16 +292,23 @@ public class UserActivityService {
         ProfileWatchRecord record = (userId != null)
                 ? watchRepo.findByUserIdAndProfileIdAndMediaId(userId, profileId, mediaId).orElse(null)
                 : null;
+        UserPlaybackPreference accountPref = preferenceService.findEntity(userId);
 
+        List<AudioTrack> readyAudioTracks = loadReadyAudioTracks(media.getId());
         String selectedQuality = resolveQuality(
                 media,
                 qualityParam != null ? qualityParam : (record != null ? record.getQuality() : null));
-        String selectedAudio = resolveAudioLanguage(
+        String selectedAudio = resolveAudioLanguageWithPrecedence(
                 media,
-                audioParam != null ? audioParam : (record != null ? record.getAudioLanguage() : null));
-        String selectedSubs = resolveSubtitleLanguage(
+                readyAudioTracks,
+                audioParam,
+                record != null ? record.getAudioLanguage() : null,
+                accountPref != null ? accountPref.getPreferredAudioLanguage() : null);
+        String selectedSubs = resolveSubtitleLanguageWithPrecedence(
                 media,
-                subsParam != null ? subsParam : (record != null ? record.getSubtitles() : null));
+                subsParam,
+                record != null ? record.getSubtitles() : null,
+                accountPref != null ? accountPref.getPreferredSubtitleLanguage() : null);
 
         return buildPlaybackStreamResponse(userId, media, profileId, record, selectedQuality, selectedAudio, selectedSubs);
     }
@@ -253,6 +320,35 @@ public class UserActivityService {
         String profileId = resolveProfileId(request != null ? request.profileId() : null);
         enforceParentalIfRealMedia(media, userId, profileId);
 
+        List<AudioTrack> readyAudioTracks = loadReadyAudioTracks(media.getId());
+        String requestedAudio = request != null && request.audio() != null && !request.audio().isBlank()
+                ? request.audio().trim()
+                : null;
+        AudioTrack matchedRequestedAudio = null;
+        if (requestedAudio != null && !readyAudioTracks.isEmpty()) {
+            matchedRequestedAudio = findMatchingAudioTrack(readyAudioTracks, requestedAudio)
+                    .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
+                            "Requested audio track '" + requestedAudio + "' is not available for this title"));
+        }
+
+        List<SubtitleTrack> subTracks = subtitleRepo.findByMediaIdAndActiveTrueOrderByDefaultTrackDescIdAsc(media.getId());
+        String requestedSubs = request != null && request.subs() != null && !request.subs().isBlank()
+                ? request.subs().trim()
+                : null;
+        String resolvedSubValue = null;
+        if (requestedSubs != null) {
+            if ("Off".equalsIgnoreCase(requestedSubs)) {
+                resolvedSubValue = "Off";
+            } else if (!subTracks.isEmpty()) {
+                resolvedSubValue = findMatchingSubtitleTrack(subTracks, requestedSubs)
+                        .map(SubtitleTrack::getDisplayName)
+                        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
+                                "Requested subtitle track '" + requestedSubs + "' is not available for this title"));
+            } else {
+                resolvedSubValue = "Off";
+            }
+        }
+
         ProfileWatchRecord record = null;
         if (userId != null) {
             record = watchRepo
@@ -262,32 +358,56 @@ public class UserActivityService {
                         r.setUserId(userId);
                         r.setProfileId(profileId);
                         r.setMediaId(mediaId);
-                        r.setAudioLanguage(media.getLanguages().isEmpty() ? "English" : media.getLanguages().get(0));
+                        r.setAudioLanguage(resolveDefaultAudioLabel(media, readyAudioTracks));
                         return r;
                     });
 
             if (request != null && request.quality() != null && !request.quality().isBlank()) {
                 record.setQuality(resolveQuality(media, request.quality()));
             }
-            if (request != null && request.audio() != null && !request.audio().isBlank()) {
-                record.setAudioLanguage(resolveAudioLanguage(media, request.audio()));
+            if (matchedRequestedAudio != null) {
+                record.setAudioLanguage(matchedRequestedAudio.getTrackName());
+            } else if (requestedAudio != null) {
+                record.setAudioLanguage(resolveAudioLanguageWithPrecedence(media, readyAudioTracks, requestedAudio, null, null));
             }
-            if (request != null && request.subs() != null && !request.subs().isBlank()) {
-                record.setSubtitles(resolveSubtitleLanguage(media, request.subs()));
+            if (resolvedSubValue != null) {
+                record.setSubtitles(resolvedSubValue);
             }
             record.setLastWatchedAt(java.time.Instant.now());
             record = watchRepo.save(record);
+
+            String prefAudioSelector = matchedRequestedAudio != null
+                    ? matchedRequestedAudio.getLanguageCode()
+                    : requestedAudio;
+            String prefSubSelector = resolvedSubValue != null
+                    ? ("Off".equalsIgnoreCase(resolvedSubValue)
+                            ? "off"
+                            : findMatchingSubtitleTrack(subTracks, resolvedSubValue)
+                                    .map(SubtitleTrack::getLanguageCode)
+                                    .orElse(null))
+                    : null;
+            preferenceService.recordPlaybackTrackSelection(userId, prefAudioSelector, prefSubSelector);
         }
 
+        UserPlaybackPreference accountPref = preferenceService.findEntity(userId);
         String selectedQuality = resolveQuality(
                 media,
                 request != null && request.quality() != null ? request.quality() : (record != null ? record.getQuality() : null));
-        String selectedAudio = resolveAudioLanguage(
-                media,
-                request != null && request.audio() != null ? request.audio() : (record != null ? record.getAudioLanguage() : null));
-        String selectedSubs = resolveSubtitleLanguage(
-                media,
-                request != null && request.subs() != null ? request.subs() : (record != null ? record.getSubtitles() : null));
+        String selectedAudio = matchedRequestedAudio != null
+                ? matchedRequestedAudio.getTrackName()
+                : resolveAudioLanguageWithPrecedence(
+                        media,
+                        readyAudioTracks,
+                        requestedAudio,
+                        record != null ? record.getAudioLanguage() : null,
+                        accountPref != null ? accountPref.getPreferredAudioLanguage() : null);
+        String selectedSubs = resolvedSubValue != null
+                ? resolvedSubValue
+                : resolveSubtitleLanguageWithPrecedence(
+                        media,
+                        null,
+                        record != null ? record.getSubtitles() : null,
+                        accountPref != null ? accountPref.getPreferredSubtitleLanguage() : null);
 
         return buildPlaybackStreamResponse(userId, media, profileId, record, selectedQuality, selectedAudio, selectedSubs);
     }
@@ -307,15 +427,14 @@ public class UserActivityService {
         List<VideoQuality> readyQualities = qualityRepo.findByMediaIdOrderByHeightAsc(media.getId()).stream()
                 .filter(q -> "READY".equals(q.getStatus()))
                 .toList();
-        List<AudioTrack> readyAudioTracks = audioRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(media.getId()).stream()
-                .filter(a -> "READY".equals(a.getStatus()))
-                .toList();
-        List<SubtitleTrack> readySubTracks = subtitleRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(media.getId());
+        List<AudioTrack> readyAudioTracks = loadReadyAudioTracks(media.getId());
+        List<SubtitleTrack> readySubTracks = subtitleRepo.findByMediaIdAndActiveTrueOrderByDefaultTrackDescIdAsc(media.getId());
 
         boolean hlsAvailable = accessGranted
                 && media.getMasterPlaylistPath() != null
                 && !media.getMasterPlaylistPath().isBlank()
-                && "READY".equalsIgnoreCase(media.getProcessingStatus())
+                && !"FAILED".equalsIgnoreCase(media.getProcessingStatus())
+                && !"NO_VIDEO".equalsIgnoreCase(media.getProcessingStatus())
                 && !readyQualities.isEmpty();
         String masterPlaylistUrl = hlsAvailable ? "/api/playback/" + media.getId() + "/hls/master.m3u8" : null;
 
@@ -327,7 +446,8 @@ public class UserActivityService {
         List<PlayerAudioOption> audioOptionsDto = readyAudioTracks.stream()
                 .map(a -> new PlayerAudioOption(
                         a.getId(), a.getLanguageCode(), a.getLanguageName(), a.getTrackName(),
-                        a.getCodec(), a.getChannels(), a.isOriginalTrack(), a.isDefaultTrack(), a.getStatus()))
+                        a.getCodec(), a.getChannels(), a.isOriginalTrack(), a.isDefaultTrack(), a.getStatus(),
+                        true, "/api/playback/" + media.getId() + "/hls/a_" + a.getId() + "/index.m3u8"))
                 .toList();
         List<PlayerSubtitleOption> subOptionsDto = readySubTracks.stream()
                 .map(s -> new PlayerSubtitleOption(
@@ -364,13 +484,18 @@ public class UserActivityService {
 
         List<String> availableAudio = !readyAudioTracks.isEmpty()
                 ? readyAudioTracks.stream().map(AudioTrack::getTrackName).toList()
-                : List.copyOf(media.getLanguages());
-        AudioTrackInfo audioInfo = !readyAudioTracks.isEmpty()
+                : List.of();
+        AudioTrack matchedAudioTrack = findMatchingAudioTrack(readyAudioTracks, selectedAudio)
+                .orElse(readyAudioTracks.isEmpty() ? null : readyAudioTracks.get(0));
+        String selectedAudioCode = matchedAudioTrack != null
+                ? matchedAudioTrack.getLanguageCode()
+                : preferenceService.normalizeAudioLanguageCode(selectedAudio);
+        AudioTrackInfo audioInfo = matchedAudioTrack != null
                 ? new AudioTrackInfo(
-                        selectedAudio,
-                        readyAudioTracks.get(0).getCodec().toUpperCase(Locale.ROOT),
-                        readyAudioTracks.get(0).getChannels(),
-                        selectedAudio + " · " + readyAudioTracks.get(0).getChannels(),
+                        matchedAudioTrack.getTrackName(),
+                        matchedAudioTrack.getCodec().toUpperCase(Locale.ROOT),
+                        matchedAudioTrack.getChannels(),
+                        matchedAudioTrack.getLanguageName() + " · " + matchedAudioTrack.getChannels(),
                         masterPlaylistUrl)
                 : null;
 
@@ -407,6 +532,7 @@ public class UserActivityService {
                 availableQualities,
                 qualityOptionsDto,
                 selectedAudio,
+                selectedAudioCode,
                 audioInfo,
                 availableAudio,
                 audioOptionsDto,
@@ -446,50 +572,123 @@ public class UserActivityService {
                 .orElse("Auto");
     }
 
-    private String resolveAudioLanguage(MediaItem media, String audio) {
-        List<AudioTrack> readyAudioTracks = audioRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(media.getId()).stream()
-                .filter(a -> "READY".equals(a.getStatus()))
+    private List<AudioTrack> loadReadyAudioTracks(String mediaId) {
+        return audioRepo.findByMediaIdAndActiveTrueOrderByDefaultTrackDescIdAsc(mediaId).stream()
+                .filter(AudioTrack::isReadyForPlayback)
+                .filter(a -> {
+                    try {
+                        return ffmpegService.isValidVodHlsPlaylist(storageService.resolveSafe(a.getPlaylistPath()));
+                    } catch (Exception ex) {
+                        return false;
+                    }
+                })
                 .toList();
+    }
+
+    private Optional<AudioTrack> findMatchingAudioTrack(List<AudioTrack> readyTracks, String selector) {
+        if (readyTracks == null || readyTracks.isEmpty() || selector == null || selector.isBlank()) {
+            return Optional.empty();
+        }
+        String trimmed = selector.trim();
+        String normCode = preferenceService.normalizeAudioLanguageCode(trimmed);
+        return readyTracks.stream()
+                .filter(a -> a.getTrackName().equalsIgnoreCase(trimmed)
+                        || a.getLanguageName().equalsIgnoreCase(trimmed)
+                        || a.getLanguageCode().equalsIgnoreCase(trimmed)
+                        || (normCode != null && a.getLanguageCode().equalsIgnoreCase(normCode)))
+                .findFirst();
+    }
+
+    private String resolveDefaultAudioLabel(MediaItem media, List<AudioTrack> readyAudioTracks) {
         if (!readyAudioTracks.isEmpty()) {
-            if (audio != null && !audio.isBlank()) {
-                String trimmed = audio.trim();
-                Optional<AudioTrack> matched = readyAudioTracks.stream()
-                        .filter(a -> a.getTrackName().equalsIgnoreCase(trimmed)
-                                || a.getLanguageName().equalsIgnoreCase(trimmed)
-                                || a.getLanguageCode().equalsIgnoreCase(trimmed))
-                        .findFirst();
-                if (matched.isPresent()) return matched.get().getTrackName();
-            }
             return readyAudioTracks.stream()
                     .filter(AudioTrack::isDefaultTrack)
                     .findFirst()
                     .orElse(readyAudioTracks.get(0))
                     .getTrackName();
         }
-        List<String> languages = media.getLanguages().isEmpty() ? List.of("English") : media.getLanguages();
-        if (audio != null && !audio.isBlank()) {
-            Optional<String> matched = languages.stream()
-                    .filter(l -> l.equalsIgnoreCase(audio.trim()))
+        return media.getOriginalLanguage() != null && !media.getOriginalLanguage().isBlank()
+                ? media.getOriginalLanguage()
+                : (media.getLanguages().isEmpty() ? "English" : media.getLanguages().get(0));
+    }
+
+    /**
+     * Precedence rules for selecting audio language when opening a movie:
+     * 1. Explicit request parameter (?audio=...)
+     * 2. Movie-specific saved language (ProfileWatchRecord)
+     * 3. Account-level preferred audio language (UserPlaybackPreference)
+     * 4. Movie's configured default audio track (AudioTrack.defaultTrack = true)
+     * 5. Original movie audio track (AudioTrack.originalTrack = true or matching originalLanguage)
+     * 6. First available ready audio track
+     */
+    private String resolveAudioLanguageWithPrecedence(
+            MediaItem media,
+            List<AudioTrack> readyAudioTracks,
+            String explicitAudio,
+            String movieSavedAudio,
+            String accountPreferredAudio) {
+        if (!readyAudioTracks.isEmpty()) {
+            for (String candidate : new String[]{explicitAudio, movieSavedAudio, accountPreferredAudio}) {
+                Optional<AudioTrack> matched = findMatchingAudioTrack(readyAudioTracks, candidate);
+                if (matched.isPresent()) {
+                    return matched.get().getTrackName();
+                }
+            }
+            Optional<AudioTrack> defaultTrack = readyAudioTracks.stream()
+                    .filter(AudioTrack::isDefaultTrack)
                     .findFirst();
-            if (matched.isPresent()) return matched.get();
+            if (defaultTrack.isPresent()) {
+                return defaultTrack.get().getTrackName();
+            }
+            Optional<AudioTrack> originalTrack = readyAudioTracks.stream()
+                    .filter(AudioTrack::isOriginalTrack)
+                    .findFirst();
+            if (originalTrack.isPresent()) {
+                return originalTrack.get().getTrackName();
+            }
+            if (media.getOriginalLanguage() != null && !media.getOriginalLanguage().isBlank()) {
+                Optional<AudioTrack> origByName = findMatchingAudioTrack(readyAudioTracks, media.getOriginalLanguage());
+                if (origByName.isPresent()) {
+                    return origByName.get().getTrackName();
+                }
+            }
+            return readyAudioTracks.get(0).getTrackName();
+        }
+        List<String> languages = media.getLanguages().isEmpty() ? List.of("English") : media.getLanguages();
+        for (String candidate : new String[]{explicitAudio, movieSavedAudio, accountPreferredAudio}) {
+            if (candidate != null && !candidate.isBlank()) {
+                Optional<String> matched = languages.stream()
+                        .filter(l -> l.equalsIgnoreCase(candidate.trim()))
+                        .findFirst();
+                if (matched.isPresent()) return matched.get();
+            }
         }
         return languages.get(0);
     }
 
-    private String resolveSubtitleLanguage(MediaItem media, String subs) {
-        List<SubtitleTrack> subTracks = subtitleRepo.findByMediaIdOrderByDefaultTrackDescIdAsc(media.getId());
+    private String resolveSubtitleLanguageWithPrecedence(
+            MediaItem media,
+            String explicitSubs,
+            String movieSavedSubs,
+            String accountPreferredSubs) {
+        List<SubtitleTrack> subTracks = subtitleRepo.findByMediaIdAndActiveTrueOrderByDefaultTrackDescIdAsc(media.getId());
         if (subTracks.isEmpty()) {
             return "Off";
         }
-        if (subs == null || subs.isBlank()) {
-            return subTracks.stream()
-                    .filter(SubtitleTrack::isDefaultTrack)
-                    .findFirst()
-                    .map(SubtitleTrack::getDisplayName)
-                    .orElse("Off");
+        for (String candidate : new String[]{explicitSubs, movieSavedSubs, accountPreferredSubs}) {
+            if (candidate != null && !candidate.isBlank()) {
+                if ("Off".equalsIgnoreCase(candidate.trim())) {
+                    return "Off";
+                }
+                Optional<SubtitleTrack> match = findMatchingSubtitleTrack(subTracks, candidate);
+                if (match.isPresent()) {
+                    return match.get().getDisplayName();
+                }
+            }
         }
-        if ("Off".equalsIgnoreCase(subs.trim())) return "Off";
-        return findMatchingSubtitleTrack(subTracks, subs)
+        return subTracks.stream()
+                .filter(SubtitleTrack::isDefaultTrack)
+                .findFirst()
                 .map(SubtitleTrack::getDisplayName)
                 .orElse("Off");
     }
@@ -657,14 +856,35 @@ public class UserActivityService {
                     return r;
                 });
 
+        List<AudioTrack> readyAudioTracks = loadReadyAudioTracks(assetKey);
+        String resolvedAudio = null;
+        if (request.audio() != null && !request.audio().isBlank()) {
+            String trimmedAudio = request.audio().trim();
+            if (!readyAudioTracks.isEmpty()) {
+                AudioTrack matched = findMatchingAudioTrack(readyAudioTracks, trimmedAudio)
+                        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
+                                "Requested audio track '" + trimmedAudio + "' is not available for this episode"));
+                resolvedAudio = matched.getTrackName();
+                record.setAudioLanguage(resolvedAudio);
+                preferenceService.recordPlaybackTrackSelection(userId, matched.getLanguageCode(), null);
+            } else {
+                resolvedAudio = trimmedAudio;
+                record.setAudioLanguage(resolvedAudio);
+            }
+        }
         if (request.quality() != null && !request.quality().isBlank()) {
             record.setQuality(request.quality().trim());
         }
-        if (request.audio() != null && !request.audio().isBlank()) {
-            record.setAudioLanguage(request.audio().trim());
-        }
         if (request.subs() != null && !request.subs().isBlank()) {
-            record.setSubtitles(request.subs().trim());
+            String trimmedSubs = request.subs().trim();
+            record.setSubtitles(trimmedSubs);
+            if ("Off".equalsIgnoreCase(trimmedSubs)) {
+                preferenceService.recordPlaybackTrackSelection(userId, null, "off");
+            } else {
+                List<SubtitleTrack> subTracks = subtitleRepo.findByMediaIdAndActiveTrueOrderByDefaultTrackDescIdAsc(assetKey);
+                findMatchingSubtitleTrack(subTracks, trimmedSubs)
+                        .ifPresent(s -> preferenceService.recordPlaybackTrackSelection(userId, null, s.getLanguageCode()));
+            }
         }
         record.setLastWatchedAt(java.time.Instant.now());
         watchRepo.save(record);

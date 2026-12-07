@@ -9,15 +9,23 @@ import {
   SUBTITLE_BACKGROUNDS,
   SUBTITLE_COLORS,
   SUBTITLE_FONT_SIZES,
+  clearPlaybackResume,
   findActiveSubtitleCue,
+  findMatchingAudioOption,
+  findMatchingHlsAudioTrackIndex,
+  findMatchingNativeAudioTrackIndex,
   formatPlayerTime,
   formatQualityOptionLabel,
   GUEST_PREVIEW_LIMIT_SECONDS,
+  loadPlaybackResume,
   loadSubtitleStyle,
   loadGuestPreviewProgress,
   parseWebVttCues,
   resolveActiveSkipSegment,
+  resolveAudioLanguageDisplayLabel,
   resolveDurationSeconds,
+  resolvePlayableAudioTracks,
+  savePlaybackResume,
   saveGuestPreviewProgress,
   saveSubtitleStyle,
 } from '../utils/videoPlayerHelpers.js'
@@ -65,11 +73,23 @@ function VideoPlayer({
       ? loadGuestPreviewProgress(guestPreviewAssetKey)
       : { watchedSeconds: 0, resumeSeconds: 0 }
   ))
+  const resumeAssetKey = episodeId ? `ep-${episodeId}` : mediaId
+  const initialLocalResume = !hasGuestPlayback && !isLiveOrSports && resumeAssetKey
+    ? loadPlaybackResume(profileId, resumeAssetKey)
+    : null
+  const initialCombinedElapsed = Math.max(
+    Number(media.elapsedSeconds || 0),
+    Number(initialLocalResume?.elapsedSeconds || 0),
+  )
+  const initialCombinedProgress = Math.max(
+    Number(media.progress || 0),
+    Number(initialLocalResume?.progress || 0),
+  )
   const initialStartSeconds = hasGuestPlayback
     ? initialGuestPreviewProgress.resumeSeconds
-    : isCompletedResume(media.progress, media.elapsedSeconds, 0)
+    : isCompletedResume(initialCombinedProgress, initialCombinedElapsed, 0)
       ? 0
-      : (media.elapsedSeconds || 0)
+      : initialCombinedElapsed
   const [guestPreviewWatchedSeconds, setGuestPreviewWatchedSeconds] = useState(
     initialGuestPreviewProgress.watchedSeconds,
   )
@@ -88,7 +108,7 @@ function VideoPlayer({
     () => typeof document !== 'undefined' && Boolean(document.pictureInPictureEnabled),
   )
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [settingsTab, setSettingsTab] = useState('quality') // quality | audio | subtitles | speed
+  const [settingsTab, setSettingsTab] = useState('audio') // audio | subtitles | quality | speed
   const [homeTheatreOpen, setHomeTheatreOpen] = useState(false)
   const [homeTheatreQr, setHomeTheatreQr] = useState(null)
   const [homeTheatreQrError, setHomeTheatreQrError] = useState(null)
@@ -101,7 +121,10 @@ function VideoPlayer({
   const [seekFeedback, setSeekFeedback] = useState(null) // { label } | null
   const [quality, setQuality] = useState('Auto')
   const [activeAutoLabel, setActiveAutoLabel] = useState('')
-  const [audio, setAudio] = useState(media.languages?.[0] || 'English')
+  const [audio, setAudio] = useState('')
+  const [audioSwitching, setAudioSwitching] = useState(false)
+  const [requestedAudio, setRequestedAudio] = useState(null)
+  const [audioSwitchError, setAudioSwitchError] = useState('')
   const [subs, setSubs] = useState('Off')
   const [subtitleOffset, setSubtitleOffset] = useState(0)
   const [subtitleStyle, setSubtitleStyle] = useState(() => loadSubtitleStyle())
@@ -134,8 +157,18 @@ function VideoPlayer({
   const seekFeedbackTimer = useRef(null)
   const resumeTimer = useRef(null)
   const resumeRef = useRef(initialStartSeconds)
+  const pendingResumeSeekRef = useRef(initialStartSeconds > 0 ? initialStartSeconds : null)
+  const hasPlaybackAdvancedRef = useRef(false)
   const lastSyncRef = useRef(-1)
   const audioRestoreTimeRef = useRef(null)
+  const persistProgressRef = useRef(null)
+  const desiredAudioRef = useRef('')
+  const desiredQualityRef = useRef('Auto')
+  const playbackSpeedRef = useRef(1)
+  const previousWorkingAudioRef = useRef('')
+  const pendingAudioSwitchRef = useRef(null)
+  const audioSwitchSeqRef = useRef(0)
+  const audioOptionRefs = useRef([])
   const autoUpNextTriggeredRef = useRef(false)
   const lastTapRef = useRef({ time: 0, side: null })
   const guestPreviewWatchedSecondsRef = useRef(initialGuestPreviewProgress.watchedSeconds)
@@ -197,28 +230,36 @@ function VideoPlayer({
     return Math.min(100, Math.max(1, Math.round(raw)))
   }, [durationSeconds, hasFullPlaybackAccess])
 
-  const persistProgress = useCallback((seconds) => {
+  const persistProgress = useCallback((seconds, { keepalive = false, allowZero = false } = {}) => {
     if (isLiveOrSports) return
-    const sec = Math.floor(seconds || 0)
-    if (sec <= 0 || !mediaId) return
-    const pct = computePercent(sec)
-    onProgressUpdate?.(episodeId ? `ep-${episodeId}` : mediaId, pct, sec)
+    const sec = Math.max(0, Math.floor(seconds || 0))
+    if ((!allowZero && sec <= 0) || !mediaId) return
+    const pct = sec === 0 ? 0 : computePercent(sec)
+    if (sec > 0 && !hasGuestPlayback && resumeAssetKey) {
+      savePlaybackResume(profileId, resumeAssetKey, { elapsedSeconds: sec, progress: pct })
+    }
+    onProgressUpdate?.(resumeAssetKey, pct, sec)
     if (getAuthToken()) {
       const payload = {
         profileId,
         elapsedSeconds: sec,
         progress: pct,
         quality,
-        audio,
+        audio: previousWorkingAudioRef.current || audio,
         subs,
       }
+      const reqOptions = keepalive ? { keepalive: true } : undefined
       if (episodeId) {
-        cineflickApi.updateEpisodeProgress(episodeId, payload).catch(() => {})
+        cineflickApi.updateEpisodeProgress(episodeId, payload, reqOptions).catch(() => {})
       } else {
-        cineflickApi.updatePlaybackProgress(mediaId, payload).catch(() => {})
+        cineflickApi.updatePlaybackProgress(mediaId, payload, reqOptions).catch(() => {})
       }
     }
-  }, [audio, computePercent, episodeId, isLiveOrSports, mediaId, onProgressUpdate, profileId, quality, subs])
+  }, [audio, computePercent, episodeId, hasGuestPlayback, isLiveOrSports, mediaId, onProgressUpdate, profileId, quality, resumeAssetKey, subs])
+
+  useEffect(() => {
+    persistProgressRef.current = persistProgress
+  }, [persistProgress])
 
   const bumpControls = useCallback(() => {
     setShowControls(true)
@@ -242,20 +283,41 @@ function VideoPlayer({
     let cancelled = false
     const loader = episodeId
       ? cineflickApi.getEpisodeStream(episodeId, profileId)
-      : cineflickApi.getPlaybackStream(media.id, { profileId })
+      : cineflickApi.getMovieStream(media.id, { profileId })
     loader
       .then((res) => {
         if (cancelled || !res) return
         setStreamInfo(res)
         setBuffering(Boolean(res.hlsAvailable && !res.requiresPayment))
-        if (res.selectedQuality) setQuality(res.selectedQuality)
-        if (res.selectedAudio) setAudio(res.selectedAudio)
+        if (res.selectedQuality) {
+          setQuality(res.selectedQuality)
+          desiredQualityRef.current = res.selectedQuality
+        }
+        const playableTracks = resolvePlayableAudioTracks(res)
+        const initialAudio = res.selectedAudio
+          || playableTracks.find((t) => t.defaultTrack)?.trackName
+          || playableTracks[0]?.trackName
+          || ''
+        if (initialAudio) {
+          setAudio(initialAudio)
+          desiredAudioRef.current = initialAudio
+          previousWorkingAudioRef.current = initialAudio
+        } else {
+          setAudio('')
+          desiredAudioRef.current = ''
+          previousWorkingAudioRef.current = ''
+        }
         if (res.selectedSubtitles) setSubs(res.selectedSubtitles)
         if (res.durationSeconds > 0) setVideoDuration(res.durationSeconds)
         const savedElapsed = Number(res.elapsedSeconds || 0)
+        const localFallback = !isLiveOrSports && resumeAssetKey
+          ? loadPlaybackResume(profileId, resumeAssetKey)
+          : null
         const totalEst = resolveDurationSeconds(media.duration, res.durationSeconds)
         const finished = isCompletedResume(res.progress, savedElapsed, res.durationSeconds || totalEst)
         if (finished) {
+          if (resumeAssetKey) clearPlaybackResume(profileId, resumeAssetKey)
+          pendingResumeSeekRef.current = null
           resumeRef.current = 0
           setElapsedSeconds(0)
           if (videoRef.current && videoRef.current.currentTime > 0) {
@@ -265,17 +327,28 @@ function VideoPlayer({
               // ignore seek reset before ready
             }
           }
-        } else if (savedElapsed > 0 && (res.hasSubscription || res.accessGranted || savedElapsed < 60)) {
-          const safeResume = savedElapsed
-          setElapsedSeconds((curr) => {
-            const next = curr === 0 ? safeResume : curr
-            resumeRef.current = next
-            return next
-          })
-          if (safeResume >= 10) {
-            setResumedBannerSec(safeResume)
-            clearTimeout(resumeTimer.current)
-            resumeTimer.current = setTimeout(() => setResumedBannerSec(null), 8000)
+        } else {
+          const bestSaved = Math.max(savedElapsed, Number(localFallback?.elapsedSeconds || 0))
+          if (bestSaved > 0 && (res.hasSubscription || res.accessGranted || bestSaved < 60)) {
+            const safeResume = Math.floor(bestSaved)
+            if (safeResume > resumeRef.current && !hasPlaybackAdvancedRef.current) {
+              resumeRef.current = safeResume
+              pendingResumeSeekRef.current = safeResume
+              setElapsedSeconds(safeResume)
+              if (videoRef.current && videoRef.current.readyState >= 1 && Math.abs(videoRef.current.currentTime - safeResume) > 1.5) {
+                try {
+                  videoRef.current.currentTime = safeResume
+                } catch {
+                  // ignore seek before ready
+                }
+              }
+            }
+            const bannerSec = resumeRef.current > 0 ? resumeRef.current : safeResume
+            if (bannerSec >= 3) {
+              setResumedBannerSec(bannerSec)
+              clearTimeout(resumeTimer.current)
+              resumeTimer.current = setTimeout(() => setResumedBannerSec(null), 8000)
+            }
           }
         }
         if (res.requiresPayment) {
@@ -295,7 +368,7 @@ function VideoPlayer({
         }
       })
     return () => { cancelled = true }
-  }, [directStreamUrl, episodeId, isGuestPreview, media?.duration, media?.id, profileId, streamRefreshNonce])
+  }, [directStreamUrl, episodeId, isGuestPreview, isLiveOrSports, media?.duration, media?.id, profileId, resumeAssetKey, streamRefreshNonce])
 
   // Load real WebVTT cues when a subtitle track is chosen
   useEffect(() => {
@@ -324,9 +397,36 @@ function VideoPlayer({
     return () => { cancelled = true }
   }, [episodeId, media?.id, streamInfo?.subtitleInfo?.subtitleUrl, streamInfo?.subtitleTracks, subs])
 
-  const syncHlsSelections = useCallback((hlsInstance, nextQuality, nextAudio) => {
-    if (!hlsInstance) return
+  const playableAudioTracks = useMemo(
+    () => resolvePlayableAudioTracks(streamInfo),
+    [streamInfo],
+  )
 
+  const persistConfirmedTracks = useCallback(async ({ nextQuality, nextAudio, nextSubs }) => {
+    if (!mediaId) return
+    try {
+      if (episodeId) {
+        await cineflickApi.updateEpisodeTracks(episodeId, {
+          profileId,
+          quality: nextQuality,
+          audio: nextAudio,
+          subs: nextSubs,
+        })
+      } else {
+        await cineflickApi.updatePlaybackTracks(mediaId, {
+          profileId,
+          quality: nextQuality,
+          audio: nextAudio,
+          subs: nextSubs,
+        })
+      }
+    } catch {
+      // Keep local active stream when backend persistence fails offline
+    }
+  }, [episodeId, mediaId, profileId])
+
+  const syncHlsQuality = useCallback((hlsInstance, nextQuality) => {
+    if (!hlsInstance) return
     if (!nextQuality || nextQuality === 'Auto') {
       hlsInstance.currentLevel = -1
     } else if (Array.isArray(hlsInstance.levels) && hlsInstance.levels.length > 0) {
@@ -336,30 +436,55 @@ function VideoPlayer({
         hlsInstance.currentLevel = levelIdx
       }
     }
+  }, [])
 
-    if (nextAudio && Array.isArray(hlsInstance.audioTracks) && hlsInstance.audioTracks.length > 0) {
-      const metaTrack = (streamInfo?.audioTracks || []).find(
-        (t) => t.trackName === nextAudio || t.languageName === nextAudio || t.languageCode === nextAudio,
-      )
-      const audioIdx = hlsInstance.audioTracks.findIndex((t) =>
-        t.name === nextAudio
-        || (metaTrack && (t.name === metaTrack.trackName || t.lang === metaTrack.languageCode))
-        || t.lang === nextAudio,
-      )
-      if (audioIdx >= 0 && hlsInstance.audioTrack !== audioIdx) {
+  const applyInitialHlsAudio = useCallback((hlsInstance, nextAudio, fallbackStartAt = 0) => {
+    if (!hlsInstance || !nextAudio || !Array.isArray(hlsInstance.audioTracks) || hlsInstance.audioTracks.length === 0) {
+      return
+    }
+    const audioIdx = findMatchingHlsAudioTrackIndex(hlsInstance.audioTracks, nextAudio, playableAudioTracks)
+    if (audioIdx >= 0 && hlsInstance.audioTrack !== audioIdx) {
+      const currentPos = videoRef.current && Number.isFinite(videoRef.current.currentTime)
+        ? videoRef.current.currentTime
+        : 0
+      const targetRestore = Math.max(currentPos, Number(fallbackStartAt) || 0)
+      if (targetRestore > 0) {
+        audioRestoreTimeRef.current = targetRestore
+      }
+      hlsInstance.audioTrack = audioIdx
+    }
+  }, [playableAudioTracks])
+
+  const rollbackFailedAudioSwitch = useCallback((pending, reasonMessage) => {
+    if (!pending) return
+    clearTimeout(pending.timerId)
+    pendingAudioSwitchRef.current = null
+    const hls = hlsRef.current
+    if (hls && pending.previousIdx >= 0 && pending.previousIdx < (hls.audioTracks?.length || 0)) {
+      try {
         if (videoRef.current && Number.isFinite(videoRef.current.currentTime)) {
           audioRestoreTimeRef.current = videoRef.current.currentTime
         }
-        hlsInstance.audioTrack = audioIdx
+        hls.audioTrack = pending.previousIdx
+      } catch {
+        // ignore rollback error if hls destroyed
       }
     }
-  }, [streamInfo?.audioTracks])
+    const fallbackLabel = pending.previousTrackName || previousWorkingAudioRef.current
+    if (fallbackLabel) {
+      setAudio(fallbackLabel)
+      desiredAudioRef.current = fallbackLabel
+    }
+    setAudioSwitching(false)
+    setRequestedAudio(null)
+    setAudioSwitchError(reasonMessage || 'Unable to switch audio language. Restored previous track.')
+  }, [])
 
   // Mount HLS.js / progressive stream player when stream URL is available
   useEffect(() => {
     if (!hlsActive || !videoRef.current || !effectiveSourceUrl) return undefined
     const video = videoRef.current
-    const startAt = resumeRef.current || 0
+    const startAt = pendingResumeSeekRef.current ?? resumeRef.current ?? 0
     const isHlsPlaylist = effectiveSourceUrl.includes('.m3u8') || !directStreamUrl
 
     if (isHlsPlaylist && Hls.isSupported()) {
@@ -380,14 +505,16 @@ function VideoPlayer({
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         setBuffering(false)
         setPlaybackError('')
-        syncHlsSelections(hls, quality, audio)
-        if (startAt > 0 && Number.isFinite(startAt)) {
+        const resumeTarget = pendingResumeSeekRef.current ?? startAt
+        if (resumeTarget > 0 && Number.isFinite(resumeTarget) && video.readyState >= 1) {
           try {
-            video.currentTime = startAt
+            video.currentTime = resumeTarget
           } catch {
             // ignore seek error before metadata ready
           }
         }
+        syncHlsQuality(hls, desiredQualityRef.current)
+        applyInitialHlsAudio(hls, desiredAudioRef.current, resumeTarget)
         if (playing && !previewExpired) {
           video.play().catch(() => {})
         }
@@ -401,19 +528,72 @@ function VideoPlayer({
       })
 
       hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => {
-        syncHlsSelections(hls, quality, audio)
+        if (!pendingAudioSwitchRef.current) {
+          applyInitialHlsAudio(hls, desiredAudioRef.current, pendingResumeSeekRef.current ?? resumeRef.current ?? 0)
+        }
       })
 
-      hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, () => {
+      hls.on(Hls.Events.FRAG_BUFFERED, () => {
+        const target = pendingResumeSeekRef.current
+        if (target != null && target > 0 && video.readyState >= 1) {
+          if (Number.isFinite(video.duration) && video.duration > 0 && target >= video.duration - 1) {
+            pendingResumeSeekRef.current = null
+          } else if (Math.abs(video.currentTime - target) > 1.5) {
+            try {
+              video.currentTime = target
+            } catch {
+              // ignore seek before ready
+            }
+          } else {
+            pendingResumeSeekRef.current = null
+          }
+        }
+      })
+
+      hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, (_evt, data) => {
         const restoreAt = audioRestoreTimeRef.current
         if (restoreAt != null && Number.isFinite(restoreAt)) {
-          audioRestoreTimeRef.current = null
-          if (Math.abs(video.currentTime - restoreAt) > 0.75) {
-            try {
-              video.currentTime = restoreAt
-            } catch {
-              // ignore restore failure
+          if (video.readyState >= 1) {
+            audioRestoreTimeRef.current = null
+            if (Math.abs(video.currentTime - restoreAt) > 0.75) {
+              try {
+                video.currentTime = restoreAt
+              } catch {
+                // ignore restore failure
+              }
             }
+          }
+        }
+        const pending = pendingAudioSwitchRef.current
+        const switchedId = data?.id ?? hls.audioTrack
+        if (pending && switchedId === pending.targetIdx) {
+          clearTimeout(pending.timerId)
+          pendingAudioSwitchRef.current = null
+          setAudio(pending.targetTrackName)
+          desiredAudioRef.current = pending.targetTrackName
+          previousWorkingAudioRef.current = pending.targetTrackName
+          setAudioSwitching(false)
+          setBuffering(false)
+          setRequestedAudio(null)
+          setAudioSwitchError('')
+          video.playbackRate = playbackSpeedRef.current
+          if (pending.wasPlaying && video.paused && !previewExpired) {
+            video.play().catch(() => {})
+          }
+          persistConfirmedTracks({
+            nextQuality: desiredQualityRef.current,
+            nextAudio: pending.targetTrackName,
+            nextSubs: undefined,
+          })
+          setSettingsOpen(false)
+        } else if (!pending && switchedId >= 0 && Array.isArray(hls.audioTracks) && hls.audioTracks[switchedId]) {
+          const activeHlsTrack = hls.audioTracks[switchedId]
+          const matchedMeta = findMatchingAudioOption(playableAudioTracks, activeHlsTrack.name || activeHlsTrack.lang)
+          const confirmedName = matchedMeta?.trackName || activeHlsTrack.name || desiredAudioRef.current
+          if (confirmedName) {
+            setAudio(confirmedName)
+            desiredAudioRef.current = confirmedName
+            previousWorkingAudioRef.current = confirmedName
           }
         }
       })
@@ -421,6 +601,18 @@ function VideoPlayer({
       let mediaRecoveries = 0
       let networkRecoveries = 0
       hls.on(Hls.Events.ERROR, (_evt, data) => {
+        const pending = pendingAudioSwitchRef.current
+        const isAudioError = data?.details === Hls.ErrorDetails.AUDIO_TRACK_LOAD_ERROR
+          || data?.details === Hls.ErrorDetails.AUDIO_TRACK_LOAD_TIMEOUT
+          || data?.frag?.type === 'audio'
+        if (pending && isAudioError) {
+          const targetLangLabel = resolveAudioLanguageDisplayLabel(playableAudioTracks, pending.targetTrackName)
+          rollbackFailedAudioSwitch(
+            pending,
+            `Failed to load ${targetLangLabel} audio segments. Kept ${resolveAudioLanguageDisplayLabel(playableAudioTracks, pending.previousTrackName)}.`,
+          )
+          return
+        }
         if (data?.fatal) {
           if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
             const status = data?.response?.code
@@ -453,15 +645,30 @@ function VideoPlayer({
       hls.attachMedia(video)
 
       return () => {
+        if (pendingAudioSwitchRef.current) {
+          clearTimeout(pendingAudioSwitchRef.current.timerId)
+          pendingAudioSwitchRef.current = null
+        }
         hls.destroy()
         hlsRef.current = null
       }
     }
 
+    // Native HLS path (Safari / iOS Safari)
     video.src = effectiveSourceUrl
+    const syncNativeAudioTrack = () => {
+      if (!video.audioTracks || video.audioTracks.length === 0 || !desiredAudioRef.current) return
+      const idx = findMatchingNativeAudioTrackIndex(video.audioTracks, desiredAudioRef.current, playableAudioTracks)
+      if (idx >= 0) {
+        for (let i = 0; i < video.audioTracks.length; i += 1) {
+          video.audioTracks[i].enabled = i === idx
+        }
+      }
+    }
     const onLoaded = () => {
       setBuffering(false)
       setPlaybackError('')
+      syncNativeAudioTrack()
       if (startAt > 0) video.currentTime = startAt
       if (playing && !previewExpired) video.play().catch(() => {})
     }
@@ -471,15 +678,18 @@ function VideoPlayer({
     }
     video.addEventListener('loadedmetadata', onLoaded)
     video.addEventListener('error', onError)
+    video.audioTracks?.addEventListener?.('addtrack', syncNativeAudioTrack)
     return () => {
       video.removeEventListener('loadedmetadata', onLoaded)
       video.removeEventListener('error', onError)
+      video.audioTracks?.removeEventListener?.('addtrack', syncNativeAudioTrack)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hlsActive, hlsRetryNonce, effectiveSourceUrl])
 
   // Sync play/pause, mute, volume & playbackRate to HTMLVideoElement
   useEffect(() => {
+    playbackSpeedRef.current = playbackSpeed
     if (!hlsActive || !videoRef.current) return
     const video = videoRef.current
     video.muted = muted || volume === 0
@@ -526,17 +736,42 @@ function VideoPlayer({
     return () => document.removeEventListener('fullscreenchange', onFsChange)
   }, [])
 
-  // Cleanup timers & persist final progress on unmount
-  useEffect(() => () => {
-    clearTimeout(controlsTimer.current)
-    clearTimeout(seekFeedbackTimer.current)
-    clearTimeout(resumeTimer.current)
+  // Cleanup timers, flush progress on unmount, pagehide, beforeunload, and tab hide
+  useEffect(() => {
+    const flushNow = (keepalive = false) => {
+      const currentVideoTime = videoRef.current && Number.isFinite(videoRef.current.currentTime)
+        ? Math.floor(videoRef.current.currentTime)
+        : 0
+      const pendingTarget = pendingResumeSeekRef.current
+      const bestSec = (pendingTarget != null && pendingTarget > 0 && currentVideoTime < pendingTarget - 2)
+        ? pendingTarget
+        : Math.max(currentVideoTime, Math.floor(resumeRef.current || 0))
+      if (bestSec > 0) {
+        persistProgressRef.current?.(bestSec, { keepalive })
+      }
+    }
+    const onPageHide = () => flushNow(true)
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') flushNow(true)
+    }
+    window.addEventListener('pagehide', onPageHide)
+    window.addEventListener('beforeunload', onPageHide)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      flushNow(true)
+      window.removeEventListener('pagehide', onPageHide)
+      window.removeEventListener('beforeunload', onPageHide)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      clearTimeout(controlsTimer.current)
+      clearTimeout(seekFeedbackTimer.current)
+      clearTimeout(resumeTimer.current)
+    }
   }, [])
 
-  // Periodic progress sync every 5s and at preview boundary
+  // Periodic progress sync at 1s, every 5s, and at preview boundary
   useEffect(() => {
     if (!mediaId || elapsedSeconds <= 0) return undefined
-    const shouldSync = elapsedSeconds === 60 || elapsedSeconds % 5 === 0
+    const shouldSync = elapsedSeconds === 1 || elapsedSeconds === 60 || elapsedSeconds % 5 === 0
     if (!shouldSync || lastSyncRef.current === elapsedSeconds) return undefined
     lastSyncRef.current = elapsedSeconds
     persistProgress(elapsedSeconds)
@@ -552,6 +787,8 @@ function VideoPlayer({
       ? durationSeconds
       : Math.min(durationSeconds, GUEST_PREVIEW_LIMIT_SECONDS)
     const clamped = Math.max(0, Math.min(Math.floor(targetSec), cap))
+    pendingResumeSeekRef.current = null
+    hasPlaybackAdvancedRef.current = true
     if (hasGuestPlayback) {
       const additionalWatchedSeconds = Math.max(0, clamped - lastGuestPreviewPositionRef.current)
       const storedProgress = saveGuestPreviewProgress(guestPreviewAssetKey, {
@@ -574,7 +811,12 @@ function VideoPlayer({
     if ((hlsActive || isGuestPreview) && videoRef.current) {
       videoRef.current.currentTime = clamped
     }
-    persistProgress(clamped)
+    if (clamped === 0 && !hasGuestPlayback && resumeAssetKey) {
+      clearPlaybackResume(profileId, resumeAssetKey)
+      persistProgress(0, { allowZero: true })
+    } else {
+      persistProgress(clamped)
+    }
     if (feedbackLabel) {
       triggerSeekFeedback(feedbackLabel)
     }
@@ -587,6 +829,8 @@ function VideoPlayer({
     isGuestPreview,
     persistProgress,
     previewExpired,
+    profileId,
+    resumeAssetKey,
     triggerSeekFeedback,
   ])
 
@@ -597,7 +841,14 @@ function VideoPlayer({
     }
     bumpControls()
     if (playing) {
-      persistProgress(resumeRef.current)
+      const liveTime = videoRef.current && Number.isFinite(videoRef.current.currentTime)
+        ? Math.floor(videoRef.current.currentTime)
+        : 0
+      const stopSec = Math.max(liveTime, Math.floor(resumeRef.current || 0))
+      if (stopSec > 0) {
+        resumeRef.current = stopSec
+        persistProgress(stopSec)
+      }
       setPlaying(false)
       return
     }
@@ -637,46 +888,170 @@ function VideoPlayer({
     }
   }, [canPip])
 
+  const switchAudioLanguage = useCallback(async (targetTrack) => {
+    if (!targetTrack) return
+    const targetTrackName = targetTrack.trackName || targetTrack.languageName || targetTrack.languageCode
+    if (!targetTrackName) return
+    if (targetTrackName === audio && !audioSwitching) {
+      setAudioSwitchError('')
+      setSettingsOpen(false)
+      return
+    }
+    if (pendingAudioSwitchRef.current) {
+      clearTimeout(pendingAudioSwitchRef.current.timerId)
+      pendingAudioSwitchRef.current = null
+    }
+
+    const reqId = ++audioSwitchSeqRef.current
+    const previousTrackName = previousWorkingAudioRef.current || audio
+    const video = videoRef.current
+    const hls = hlsRef.current
+    const wasPlaying = Boolean(playing && video && !video.paused)
+
+    setAudioSwitching(true)
+    setRequestedAudio(targetTrackName)
+    setAudioSwitchError('')
+
+    if (hls && Array.isArray(hls.audioTracks) && hls.audioTracks.length > 0) {
+      const targetIdx = findMatchingHlsAudioTrackIndex(hls.audioTracks, targetTrackName, playableAudioTracks)
+      if (targetIdx < 0) {
+        setAudioSwitching(false)
+        setRequestedAudio(null)
+        setAudioSwitchError(`${targetTrack.languageName || targetTrackName} stream is not available in this manifest.`)
+        return
+      }
+      if (hls.audioTrack === targetIdx) {
+        setAudio(targetTrackName)
+        desiredAudioRef.current = targetTrackName
+        previousWorkingAudioRef.current = targetTrackName
+        setAudioSwitching(false)
+        setRequestedAudio(null)
+        await persistConfirmedTracks({ nextQuality: quality, nextAudio: targetTrackName, nextSubs: subs })
+        setSettingsOpen(false)
+        return
+      }
+      const previousIdx = hls.audioTrack
+      const timerId = setTimeout(() => {
+        if (pendingAudioSwitchRef.current?.reqId === reqId) {
+          rollbackFailedAudioSwitch(
+            pendingAudioSwitchRef.current,
+            `Timed out switching to ${targetTrack.languageName || targetTrackName}. Kept ${resolveAudioLanguageDisplayLabel(playableAudioTracks, previousTrackName)}.`,
+          )
+        }
+      }, 10000)
+
+      pendingAudioSwitchRef.current = {
+        reqId,
+        targetIdx,
+        previousIdx,
+        targetTrackName,
+        previousTrackName,
+        wasPlaying,
+        timerId,
+      }
+      if (video && Number.isFinite(video.currentTime)) {
+        audioRestoreTimeRef.current = video.currentTime
+      }
+      desiredAudioRef.current = targetTrackName
+      try {
+        hls.audioTrack = targetIdx
+      } catch {
+        rollbackFailedAudioSwitch(
+          pendingAudioSwitchRef.current,
+          `Unable to switch to ${targetTrack.languageName || targetTrackName}.`,
+        )
+      }
+      return
+    }
+
+    // Native HLS audioTracks (Safari / iOS Safari)
+    if (video?.audioTracks && video.audioTracks.length > 0) {
+      const targetIdx = findMatchingNativeAudioTrackIndex(video.audioTracks, targetTrackName, playableAudioTracks)
+      if (targetIdx < 0) {
+        setAudioSwitching(false)
+        setRequestedAudio(null)
+        setAudioSwitchError(`${targetTrack.languageName || targetTrackName} audio track is unavailable on this browser.`)
+        return
+      }
+      const resumeAt = video.currentTime
+      for (let i = 0; i < video.audioTracks.length; i += 1) {
+        video.audioTracks[i].enabled = i === targetIdx
+      }
+      if (!video.audioTracks[targetIdx]?.enabled) {
+        setAudioSwitching(false)
+        setRequestedAudio(null)
+        setAudioSwitchError(`Unable to activate ${targetTrack.languageName || targetTrackName} audio track.`)
+        return
+      }
+      if (Number.isFinite(resumeAt) && Math.abs(video.currentTime - resumeAt) > 0.75) {
+        try {
+          video.currentTime = resumeAt
+        } catch {
+          // ignore
+        }
+      }
+      if (wasPlaying && video.paused && !previewExpired) {
+        video.play().catch(() => {})
+      }
+      setAudio(targetTrackName)
+      desiredAudioRef.current = targetTrackName
+      previousWorkingAudioRef.current = targetTrackName
+      setAudioSwitching(false)
+      setRequestedAudio(null)
+      await persistConfirmedTracks({ nextQuality: quality, nextAudio: targetTrackName, nextSubs: subs })
+      setSettingsOpen(false)
+      return
+    }
+
+    setAudioSwitching(false)
+    setRequestedAudio(null)
+    setAudioSwitchError('Audio track switching requires an active HLS stream.')
+  }, [
+    audio,
+    audioSwitching,
+    persistConfirmedTracks,
+    playableAudioTracks,
+    playing,
+    previewExpired,
+    quality,
+    rollbackFailedAudioSwitch,
+    subs,
+  ])
+
   const updateTracks = useCallback(async (patch) => {
     const nextQuality = patch.quality ?? quality
-    const nextAudio = patch.audio ?? audio
     const nextSubs = patch.subs ?? subs
 
-    if (patch.quality !== undefined) setQuality(nextQuality)
-    if (patch.audio !== undefined) setAudio(nextAudio)
+    if (patch.quality !== undefined) {
+      setQuality(nextQuality)
+      desiredQualityRef.current = nextQuality
+      if (hlsRef.current) {
+        syncHlsQuality(hlsRef.current, nextQuality)
+      }
+    }
     if (patch.subs !== undefined) {
       setSubs(nextSubs)
       if (nextSubs === 'Off') setLoadedSubCues([])
     }
 
-    if (hlsRef.current) {
-      syncHlsSelections(hlsRef.current, nextQuality, nextAudio)
-    }
-
-    if (!mediaId) return
-    try {
-      if (episodeId) {
-        await cineflickApi.updateEpisodeTracks(episodeId, {
-          profileId,
-          quality: nextQuality,
-          audio: nextAudio,
-          subs: nextSubs,
-        })
-      } else {
-        await cineflickApi.updatePlaybackTracks(mediaId, {
-          profileId,
-          quality: nextQuality,
-          audio: nextAudio,
-          subs: nextSubs,
-        })
-      }
-    } catch {
-      // Keep local selection when offline
-    }
-  }, [audio, episodeId, mediaId, profileId, quality, subs, syncHlsSelections])
+    await persistConfirmedTracks({
+      nextQuality,
+      nextAudio: previousWorkingAudioRef.current || audio || undefined,
+      nextSubs,
+    })
+  }, [audio, persistConfirmedTracks, quality, subs, syncHlsQuality])
 
   function handleClosePlayer() {
-    persistProgress(resumeRef.current)
+    const liveTime = videoRef.current && Number.isFinite(videoRef.current.currentTime)
+      ? Math.floor(videoRef.current.currentTime)
+      : 0
+    const pendingTarget = pendingResumeSeekRef.current
+    const finalSec = (pendingTarget != null && pendingTarget > 0 && liveTime < pendingTarget - 2)
+      ? pendingTarget
+      : Math.max(liveTime, Math.floor(resumeRef.current || 0))
+    if (finalSec > 0) {
+      persistProgress(finalSec, { keepalive: true })
+    }
     onClose()
   }
 
@@ -709,13 +1084,14 @@ function VideoPlayer({
   const qualityOptions = streamInfo?.availableQualities?.length
     ? streamInfo.availableQualities
     : ['Auto']
-  const audioOptions = streamInfo?.availableAudioLanguages?.length
-    ? streamInfo.availableAudioLanguages
-    : (media.languages?.length ? media.languages : ['Original'])
   const availableSubtitles = streamInfo?.availableSubtitles
   const subtitleOptions = useMemo(
     () => (availableSubtitles?.length ? availableSubtitles : ['Off']),
     [availableSubtitles],
+  )
+  const activeAudioDisplayLabel = useMemo(
+    () => resolveAudioLanguageDisplayLabel(playableAudioTracks, audio),
+    [audio, playableAudioTracks],
   )
 
   // Keyboard shortcuts
@@ -866,6 +1242,26 @@ function VideoPlayer({
 
   function handleVideoTimeUpdate(e) {
     const v = e.currentTarget
+    const pendingTarget = pendingResumeSeekRef.current
+    if (pendingTarget != null && pendingTarget > 0 && !hasGuestPlayback) {
+      const actualTime = Number(v.currentTime || 0)
+      if (Number.isFinite(v.duration) && v.duration > 0 && pendingTarget >= v.duration - 1) {
+        pendingResumeSeekRef.current = null
+      } else if (Math.abs(actualTime - pendingTarget) <= 2.5) {
+        pendingResumeSeekRef.current = null
+      } else if (actualTime < pendingTarget - 2.5) {
+        if (v.readyState >= 1 && actualTime < 1) {
+          try {
+            v.currentTime = pendingTarget
+          } catch {
+            // ignore seek retry before ready
+          }
+        }
+        return
+      } else {
+        pendingResumeSeekRef.current = null
+      }
+    }
     const rawSeconds = Math.floor(v.currentTime || 0)
     const sec = hasGuestPlayback
       ? Math.min(rawSeconds, GUEST_PREVIEW_LIMIT_SECONDS)
@@ -887,6 +1283,9 @@ function VideoPlayer({
       guestPreviewWatchedSecondsRef.current = storedProgress.watchedSeconds
       setGuestPreviewWatchedSeconds(storedProgress.watchedSeconds)
       lastGuestPreviewPositionRef.current = sec
+    }
+    if (sec > 0) {
+      hasPlaybackAdvancedRef.current = true
     }
     setElapsedSeconds(sec)
     resumeRef.current = sec
@@ -972,12 +1371,29 @@ function VideoPlayer({
         ) : hlsActive ? (
           <video
             className="h-full w-full bg-black object-contain"
-            onCanPlay={() => setBuffering(false)}
+            onCanPlay={(e) => {
+              setBuffering(false)
+              const target = pendingResumeSeekRef.current
+              if (target != null && target > 0 && (!Number.isFinite(e.currentTarget.duration) || target < e.currentTarget.duration - 1)) {
+                if (Math.abs(e.currentTarget.currentTime - target) > 1.5) {
+                  try {
+                    e.currentTarget.currentTime = target
+                  } catch {
+                    // ignore seek error before ready
+                  }
+                } else {
+                  pendingResumeSeekRef.current = null
+                }
+              }
+            }}
             onEnded={(e) => {
               const actualDur = Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0
                 ? Math.round(e.currentTarget.duration)
                 : durationSeconds
               persistProgress(actualDur)
+              if (!hasGuestPlayback && resumeAssetKey) {
+                clearPlaybackResume(profileId, resumeAssetKey)
+              }
               if (streamInfo?.nextEpisodeId && onPlayNextEpisode) {
                 setShowNextEpisodePrompt(true)
                 if (autoplayNextEpisode) setNextEpCountdown((c) => c ?? 5)
@@ -990,9 +1406,27 @@ function VideoPlayer({
               if (Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
                 setVideoDuration(Math.round(e.currentTarget.duration))
               }
+              const target = pendingResumeSeekRef.current
+              if (target != null && target > 0) {
+                if (Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0 && target >= e.currentTarget.duration - 1) {
+                  pendingResumeSeekRef.current = null
+                } else if (Math.abs(e.currentTarget.currentTime - target) > 1.5) {
+                  try {
+                    e.currentTarget.currentTime = target
+                  } catch {
+                    // ignore seek error before ready
+                  }
+                }
+              }
             }}
             onPlaying={() => setBuffering(false)}
-            onProgress={handleVideoTimeUpdate}
+            onProgress={(e) => {
+              const v = e.currentTarget
+              if (v.buffered && v.buffered.length > 0 && Number.isFinite(v.duration) && v.duration > 0) {
+                const bufferedEnd = v.buffered.end(v.buffered.length - 1)
+                setBufferedPercent(Math.min(100, (bufferedEnd / v.duration) * 100))
+              }
+            }}
             onTimeUpdate={handleVideoTimeUpdate}
             onWaiting={() => setBuffering(true)}
             playsInline
@@ -1168,7 +1602,7 @@ function VideoPlayer({
           <div className="min-w-0 px-3 text-center">
             <p className="truncate text-xs font-bold text-white sm:text-sm">{media.title}</p>
             <p className="mt-0.5 truncate text-[10px] text-slate-300">
-              {media.genre} · {resolvedQualityLabel} · {muted || volume === 0 ? 'Muted' : audio}
+              {media.genre} · {resolvedQualityLabel} · {muted || volume === 0 ? 'Muted' : (audioSwitching ? 'Switching audio…' : activeAudioDisplayLabel)}
               {subs !== 'Off' ? ` · CC: ${subs}` : ''}
               {playbackSpeed !== 1 ? ` · ${playbackSpeed}x` : ''}
             </p>
@@ -1261,29 +1695,57 @@ function VideoPlayer({
             aria-label="Player settings menu"
             className="absolute bottom-24 right-4 z-30 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-white/15 bg-[#0f1324]/95 p-4 text-xs shadow-2xl backdrop-blur-xl sm:right-6"
             onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation()
+                setSettingsOpen(false)
+              }
+            }}
             role="dialog"
           >
             <div className="mb-3 flex items-center justify-between border-b border-white/10 pb-2.5">
-              <div className="flex gap-1">
+              <div
+                aria-label="Settings sections"
+                className="flex gap-1"
+                onKeyDown={(e) => {
+                  const tabOrder = ['audio', 'subtitles', 'quality', 'speed']
+                  const idx = tabOrder.indexOf(settingsTab)
+                  if (e.key === 'ArrowRight') {
+                    e.preventDefault()
+                    setSettingsTab(tabOrder[(idx + 1) % tabOrder.length])
+                  } else if (e.key === 'ArrowLeft') {
+                    e.preventDefault()
+                    setSettingsTab(tabOrder[(idx - 1 + tabOrder.length) % tabOrder.length])
+                  }
+                }}
+                role="tablist"
+              >
                 {[
-                  ['quality', 'Quality'],
                   ['audio', 'Audio'],
                   ['subtitles', 'Subtitles'],
+                  ['quality', 'Quality'],
                   ['speed', 'Speed'],
                 ].map(([tabId, label]) => (
                   <button
+                    aria-selected={settingsTab === tabId}
                     className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
                       settingsTab === tabId ? 'bg-gradient-to-r from-orange-500 to-blue-600 text-white' : 'text-slate-400 hover:bg-white/10 hover:text-white'
                     }`}
                     key={tabId}
                     onClick={() => setSettingsTab(tabId)}
+                    role="tab"
                     type="button"
                   >
                     {label}
                   </button>
                 ))}
               </div>
-              <button className="text-slate-400 hover:text-white" onClick={() => setSettingsOpen(false)} type="button">
+              <button
+                aria-label="Close settings"
+                className="text-slate-400 hover:text-white"
+                onClick={() => setSettingsOpen(false)}
+                type="button"
+              >
                 <Icon name="close" className="h-4 w-4" />
               </button>
             </div>
@@ -1312,25 +1774,112 @@ function VideoPlayer({
             )}
 
             {settingsTab === 'audio' && (
-              <div className="space-y-1.5">
-                <p className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                  Audio Language
-                </p>
-                {audioOptions.map((language) => (
-                  <button
-                    className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs font-semibold transition ${
-                      audio === language
-                        ? 'bg-orange-500/20 text-orange-200 ring-1 ring-orange-400/50'
-                        : 'text-slate-200 hover:bg-white/10'
-                    }`}
-                    key={language}
-                    onClick={() => updateTracks({ audio: language })}
-                    type="button"
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    Audio Language
+                  </p>
+                  {audioSwitching && (
+                    <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-orange-300">
+                      <span className="h-2.5 w-2.5 animate-spin rounded-full border-2 border-orange-300/30 border-t-orange-300" />
+                      Switching…
+                    </span>
+                  )}
+                </div>
+
+                {audioSwitchError && (
+                  <div
+                    className="flex items-start justify-between gap-2 rounded-xl border border-red-500/35 bg-red-500/15 px-3 py-2 text-[11px] text-red-200"
+                    role="alert"
                   >
-                    <span>{language}</span>
-                    {audio === language && <Icon name="check" className="h-4 w-4 text-orange-300" />}
-                  </button>
-                ))}
+                    <span>{audioSwitchError}</span>
+                    <button
+                      aria-label="Dismiss audio error"
+                      className="shrink-0 text-red-200/80 hover:text-white"
+                      onClick={() => setAudioSwitchError('')}
+                      type="button"
+                    >
+                      <Icon name="close" className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                {playableAudioTracks.length > 0 ? (
+                  <div
+                    aria-label="Available audio languages"
+                    className="max-h-60 space-y-1.5 overflow-y-auto pr-0.5"
+                    onKeyDown={(e) => {
+                      if (playableAudioTracks.length === 0) return
+                      const activeIndex = audioOptionRefs.current.findIndex((el) => el === document.activeElement)
+                      if (e.key === 'ArrowDown') {
+                        e.preventDefault()
+                        const nextIdx = (activeIndex + 1) % playableAudioTracks.length
+                        audioOptionRefs.current[nextIdx]?.focus()
+                      } else if (e.key === 'ArrowUp') {
+                        e.preventDefault()
+                        const prevIdx = (activeIndex - 1 + playableAudioTracks.length) % playableAudioTracks.length
+                        audioOptionRefs.current[prevIdx]?.focus()
+                      }
+                    }}
+                    role="radiogroup"
+                  >
+                    {playableAudioTracks.map((track, idx) => {
+                      const trackKey = track.trackName || track.languageName || track.languageCode
+                      const isSelected = audio === trackKey
+                        || audio === track.languageName
+                        || audio === track.languageCode
+                      const isTargetLoading = audioSwitching && requestedAudio === trackKey
+                      return (
+                        <button
+                          aria-checked={isSelected}
+                          className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition focus:outline-none focus:ring-2 focus:ring-orange-400/70 ${
+                            isSelected
+                              ? 'bg-orange-500/20 text-orange-100 ring-1 ring-orange-400/60'
+                              : isTargetLoading
+                                ? 'bg-blue-500/15 text-blue-100 ring-1 ring-blue-400/40'
+                                : 'text-slate-200 hover:bg-white/10'
+                          }`}
+                          key={track.id || track.languageCode || trackKey}
+                          onClick={() => switchAudioLanguage(track)}
+                          ref={(el) => { audioOptionRefs.current[idx] = el }}
+                          role="radio"
+                          type="button"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="truncate">{track.languageName || track.trackName}</span>
+                              {track.originalTrack && (
+                                <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-slate-300">
+                                  Original
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-0.5 text-[10px] font-normal text-slate-400">
+                              {track.languageCode?.toUpperCase()}
+                              {track.codec ? ` · ${track.codec.toUpperCase()}` : ''}
+                              {track.channels ? ` ${track.channels}` : ''}
+                            </p>
+                          </div>
+                          {isTargetLoading ? (
+                            <span className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-orange-300/30 border-t-orange-300" />
+                          ) : isSelected ? (
+                            <Icon name="check" className="h-4 w-4 shrink-0 text-orange-300" />
+                          ) : null}
+                        </button>
+                      )
+                    })}
+                  </div>
+                ) : (
+                  <p className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5 text-[11px] text-slate-400">
+                    No processed audio tracks are available for this stream yet.
+                  </p>
+                )}
+
+                {playableAudioTracks.length === 1 && (
+                  <p className="text-[10px] text-slate-500">
+                    Only 1 audio language is available for this title.
+                  </p>
+                )}
               </div>
             )}
 
@@ -1619,6 +2168,28 @@ function VideoPlayer({
             >
               {playbackSpeed}x
             </button>
+
+            {playableAudioTracks.length > 0 && (
+              <button
+                aria-label="Audio & Subtitles"
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                  audioSwitching
+                    ? 'bg-orange-500/25 text-orange-200 ring-1 ring-orange-400/50'
+                    : 'bg-white/10 text-white hover:bg-white/20'
+                }`}
+                onClick={() => {
+                  setSettingsTab('audio')
+                  setSettingsOpen((open) => (settingsTab === 'audio' ? !open : true))
+                }}
+                title="Audio & Subtitles"
+                type="button"
+              >
+                {audioSwitching && (
+                  <span className="h-2.5 w-2.5 animate-spin rounded-full border-2 border-orange-300/30 border-t-orange-300" />
+                )}
+                <span>Audio: {activeAudioDisplayLabel}</span>
+              </button>
+            )}
 
             {qualityOptions.length > 0 && (
               <button

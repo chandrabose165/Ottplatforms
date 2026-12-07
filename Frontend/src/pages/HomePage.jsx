@@ -160,8 +160,21 @@ function HomePage({
   }, [activeGenre, genreKey, profileId])
 
   const activeRemote = remoteGenreState.key === genreKey ? remoteGenreState : null
-  const baseContinueWatching =
-    activeRemote?.home?.continueWatching ?? continueWatchingProp ?? catalog.filter((media) => media.progress > 0)
+  const baseContinueWatching = useMemo(() => {
+    const remoteList = activeRemote?.home?.continueWatching || []
+    const liveList = Array.isArray(continueWatchingProp) ? continueWatchingProp : []
+    if (liveList.length === 0) {
+      return remoteList.length > 0 ? remoteList : catalog.filter((media) => media.progress > 0)
+    }
+    const merged = new Map()
+    for (const item of liveList) {
+      if (item?.id) merged.set(item.id, item)
+    }
+    for (const item of remoteList) {
+      if (item?.id && !merged.has(item.id)) merged.set(item.id, item)
+    }
+    return Array.from(merged.values())
+  }, [activeRemote?.home?.continueWatching, catalog, continueWatchingProp])
   const continueWatching = baseContinueWatching.filter(
     (media) =>
       Number(media.progress) > 0

@@ -13,7 +13,7 @@ export function setAuthToken(token) {
   }
 }
 
-async function request(path, { method = 'GET', body, auth = true, headers: extraHeaders } = {}) {
+async function request(path, { method = 'GET', body, auth = true, headers: extraHeaders, keepalive = false } = {}) {
   const headers = { ...(extraHeaders || {}) }
   if (body !== undefined && !headers['Content-Type']) {
     headers['Content-Type'] = 'application/json'
@@ -27,6 +27,7 @@ async function request(path, { method = 'GET', body, auth = true, headers: extra
     method,
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
+    keepalive,
   })
 
   if (response.status === 204) {
@@ -53,10 +54,10 @@ async function request(path, { method = 'GET', body, auth = true, headers: extra
   return data
 }
 
-function uploadWithProgress(path, formData, onProgress) {
+function uploadWithProgress(path, formData, onProgress, method = 'POST') {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
-    xhr.open('POST', `${API_BASE}${path}`)
+    xhr.open(method, `${API_BASE}${path}`)
     const token = getAuthToken()
     if (token) {
       xhr.setRequestHeader('Authorization', `Bearer ${token}`)
@@ -168,8 +169,8 @@ export const cineflickApi = {
     request(`/series/${encodeURIComponent(seriesId)}?profileId=${encodeURIComponent(profileId)}`),
   getEpisodeStream: (episodeId, profileId = 'Person') =>
     request(`/episodes/${episodeId}/stream?profileId=${encodeURIComponent(profileId)}`),
-  updateEpisodeProgress: (episodeId, payload) =>
-    request(`/episodes/${episodeId}/progress`, { method: 'PUT', body: payload }),
+  updateEpisodeProgress: (episodeId, payload, options = {}) =>
+    request(`/episodes/${episodeId}/progress`, { method: 'PUT', body: payload, ...options }),
   updateEpisodeTracks: (episodeId, payload) =>
     request(`/episodes/${episodeId}/tracks`, { method: 'PUT', body: payload }),
   getHomeFeed: (profileId = 'Person', genre = 'All') =>
@@ -226,11 +227,24 @@ export const cineflickApi = {
   getFavorites: () => request('/favorites'),
   toggleFavorite: (mediaId) => request(`/favorites/${encodeURIComponent(mediaId)}/toggle`, { method: 'PUT' }),
 
+  // Movies & Multi-Audio Streaming
+  getMovieAudioTracks: (movieId, profileId = 'Person') =>
+    request(`/movies/${encodeURIComponent(movieId)}/audio-tracks?profileId=${encodeURIComponent(profileId)}`),
+  getMovieSubtitles: (movieId, profileId = 'Person') =>
+    request(`/movies/${encodeURIComponent(movieId)}/subtitles?profileId=${encodeURIComponent(profileId)}`),
+  getMovieStream: (movieId, { profileId = 'Person', quality, audio, subs } = {}) => {
+    const qs = new URLSearchParams({ profileId })
+    if (quality) qs.set('quality', quality)
+    if (audio) qs.set('audio', audio)
+    if (subs) qs.set('subs', subs)
+    return request(`/movies/${encodeURIComponent(movieId)}/stream?${qs.toString()}`)
+  },
+
   // Playback & Watch Counts
   getWatchCounts: () => request('/watch-counts'),
   startPlayback: (payload) => request('/playback/start', { method: 'POST', body: payload }),
-  updatePlaybackProgress: (mediaId, payload) =>
-    request(`/playback/${encodeURIComponent(mediaId)}/progress`, { method: 'PUT', body: payload }),
+  updatePlaybackProgress: (mediaId, payload, options = {}) =>
+    request(`/playback/${encodeURIComponent(mediaId)}/progress`, { method: 'PUT', body: payload, ...options }),
   getPlaybackStream: (mediaId, { profileId = 'Person', quality, audio, subs } = {}) => {
     const qs = new URLSearchParams({ profileId })
     if (quality) qs.set('quality', quality)
@@ -290,6 +304,9 @@ export const cineflickApi = {
   getPreferences: () => request('/settings/preferences'),
   updatePreferences: (payload) =>
     request('/settings/preferences', { method: 'PUT', body: payload }),
+  getPlaybackPreferences: () => request('/users/me/playback-preferences'),
+  updatePlaybackPreferences: (payload) =>
+    request('/users/me/playback-preferences', { method: 'PUT', body: payload }),
 
   // Notifications
   getNotifications: () => request('/notifications'),
@@ -425,12 +442,26 @@ export const cineflickApi = {
     request(`/admin/games/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   retryAdminProcessing: (id) =>
     request(`/admin/content/${encodeURIComponent(id)}/retry`, { method: 'POST' }),
+  getAdminMovieAudioTracks: (movieId) =>
+    request(`/admin/movies/${encodeURIComponent(movieId)}/audio-tracks`),
+  getAdminMovieAudioStatus: (movieId) =>
+    request(`/admin/movies/${encodeURIComponent(movieId)}/audio-tracks/status`),
+  uploadAdminMovieAudioTrack: (movieId, formData, onProgress) =>
+    uploadWithProgress(`/admin/movies/${encodeURIComponent(movieId)}/audio-tracks`, formData, onProgress),
+  replaceAdminMovieAudioTrack: (movieId, trackId, formData, onProgress) =>
+    uploadWithProgress(`/admin/movies/${encodeURIComponent(movieId)}/audio-tracks/${trackId}`, formData, onProgress, 'PUT'),
+  deleteAdminMovieAudioTrack: (movieId, trackId) =>
+    request(`/admin/movies/${encodeURIComponent(movieId)}/audio-tracks/${trackId}`, { method: 'DELETE' }),
+  retryAdminMovieAudioTrack: (movieId, trackId) =>
+    request(`/admin/movies/${encodeURIComponent(movieId)}/audio-tracks/${trackId}/retry`, { method: 'POST' }),
   addAdminAudioTrack: (id, formData, onProgress) =>
     uploadWithProgress(`/admin/content/${encodeURIComponent(id)}/audio`, formData, onProgress),
   setAdminDefaultAudio: (id, trackId) =>
     request(`/admin/content/${encodeURIComponent(id)}/audio/${trackId}/default`, { method: 'PATCH' }),
   removeAdminAudioTrack: (id, trackId) =>
     request(`/admin/content/${encodeURIComponent(id)}/audio/${trackId}`, { method: 'DELETE' }),
+  retryAdminContentAudioTrack: (id, trackId) =>
+    request(`/admin/content/${encodeURIComponent(id)}/audio/${trackId}/retry`, { method: 'POST' }),
   addAdminSubtitleTrack: (id, formData, onProgress) =>
     uploadWithProgress(`/admin/content/${encodeURIComponent(id)}/subtitles`, formData, onProgress),
   setAdminDefaultSubtitle: (id, subId) =>

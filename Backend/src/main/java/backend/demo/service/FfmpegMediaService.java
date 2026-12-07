@@ -50,12 +50,24 @@ public class FfmpegMediaService {
     );
 
     private static final Map<String, String> THREE_TO_TWO_CODE = Map.ofEntries(
-            Map.entry("eng", "en"), Map.entry("tel", "te"), Map.entry("hin", "hi"),
-            Map.entry("tam", "ta"), Map.entry("kan", "kn"), Map.entry("mal", "ml"),
-            Map.entry("ben", "bn"), Map.entry("mar", "mr"), Map.entry("pan", "pa"),
-            Map.entry("spa", "es"), Map.entry("fra", "fr"), Map.entry("deu", "de"),
-            Map.entry("jpn", "ja"), Map.entry("kor", "ko"), Map.entry("zho", "zh"),
-            Map.entry("ara", "ar"), Map.entry("por", "pt"), Map.entry("ita", "it")
+            Map.entry("eng", "en"), Map.entry("english", "en"),
+            Map.entry("tel", "te"), Map.entry("telugu", "te"),
+            Map.entry("hin", "hi"), Map.entry("hindi", "hi"),
+            Map.entry("tam", "ta"), Map.entry("tamil", "ta"),
+            Map.entry("kan", "kn"), Map.entry("kannada", "kn"),
+            Map.entry("mal", "ml"), Map.entry("malayalam", "ml"),
+            Map.entry("ben", "bn"), Map.entry("bengali", "bn"),
+            Map.entry("mar", "mr"), Map.entry("marathi", "mr"),
+            Map.entry("pan", "pa"), Map.entry("punjabi", "pa"),
+            Map.entry("spa", "es"), Map.entry("spanish", "es"),
+            Map.entry("fra", "fr"), Map.entry("french", "fr"),
+            Map.entry("deu", "de"), Map.entry("german", "de"),
+            Map.entry("jpn", "ja"), Map.entry("japanese", "ja"),
+            Map.entry("kor", "ko"), Map.entry("korean", "ko"),
+            Map.entry("zho", "zh"), Map.entry("chinese", "zh"),
+            Map.entry("ara", "ar"), Map.entry("arabic", "ar"),
+            Map.entry("por", "pt"), Map.entry("portuguese", "pt"),
+            Map.entry("ita", "it"), Map.entry("italian", "it")
     );
 
     private static final List<QualityRung> QUALITY_LADDER = List.of(
@@ -70,7 +82,16 @@ public class FfmpegMediaService {
 
     public record QualityRung(String label, String displayLabel, int maxWidth, int maxHeight, int bitrateKbps) {}
 
-    public record ProbedAudioStream(int streamIndex, int audioOrder, String languageCode, String languageName, String codec, String channels) {}
+    public record ProbedAudioStream(
+            int streamIndex,
+            int audioOrder,
+            String languageCode,
+            String languageName,
+            String codec,
+            String channels,
+            int channelCount,
+            int sampleRate,
+            double durationSeconds) {}
 
     public record ProbedSubtitleStream(int streamIndex, String languageCode, String languageName, String codec) {}
 
@@ -160,6 +181,8 @@ public class FfmpegMediaService {
                 String codec = stream.path("codec_name").asText("aac");
                 if (audioCodec == null) audioCodec = codec;
                 int ch = stream.path("channels").asInt(2);
+                int sampleRate = stream.path("sample_rate").asInt(48000);
+                double audioDur = stream.path("duration").asDouble(durationSec);
                 String channels = ch >= 6 ? "5.1" : (ch == 1 ? "Mono" : "2.0");
                 String rawLang = stream.path("tags").path("language").asText("");
                 String langCode = normalizeLanguageCode(rawLang, "und");
@@ -173,7 +196,10 @@ public class FfmpegMediaService {
                         langCode,
                         langName,
                         codec,
-                        channels
+                        channels,
+                        ch,
+                        sampleRate,
+                        audioDur
                 ));
             } else if ("subtitle".equals(codecType)) {
                 String codec = stream.path("codec_name").asText("");
@@ -213,6 +239,7 @@ public class FfmpegMediaService {
                 ffprobeExecutable,
                 "-v", "quiet",
                 "-print_format", "json",
+                "-show_format",
                 "-show_streams",
                 audioFile.toAbsolutePath().toString()
         ), 30);
@@ -224,9 +251,15 @@ public class FfmpegMediaService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Uploaded audio file is corrupted or unreadable");
         }
 
+        double formatDuration = root.path("format").path("duration").asDouble(0.0);
         for (JsonNode stream : root.path("streams")) {
             if ("audio".equals(stream.path("codec_type").asText(""))) {
                 int ch = stream.path("channels").asInt(2);
+                int sampleRate = stream.path("sample_rate").asInt(48000);
+                double audioDur = stream.path("duration").asDouble(formatDuration);
+                if (audioDur <= 0.0) {
+                    throw new ApiException(HttpStatus.BAD_REQUEST, "Uploaded audio file has zero or invalid duration");
+                }
                 String channels = ch >= 6 ? "5.1" : (ch == 1 ? "Mono" : "2.0");
                 return new ProbedAudioStream(
                         stream.path("index").asInt(0),
@@ -234,11 +267,26 @@ public class FfmpegMediaService {
                         normalizeLanguageCode(stream.path("tags").path("language").asText(""), "und"),
                         "Audio",
                         stream.path("codec_name").asText("aac"),
-                        channels
+                        channels,
+                        ch,
+                        sampleRate,
+                        audioDur
                 );
             }
         }
         throw new ApiException(HttpStatus.BAD_REQUEST, "No valid audio stream found in uploaded audio file");
+    }
+
+    public void validateAudioDurationSync(double audioDurationSeconds, Integer targetMovieDurationSeconds) {
+        if (targetMovieDurationSeconds == null || targetMovieDurationSeconds <= 0 || audioDurationSeconds <= 0) {
+            return;
+        }
+        if (targetMovieDurationSeconds >= 10 && audioDurationSeconds < targetMovieDurationSeconds * 0.5) {
+            throw new ApiException(HttpStatus.BAD_REQUEST,
+                    String.format(Locale.US,
+                            "Audio duration (%.1fs) is too short compared to movie duration (%ds) and cannot be synchronized",
+                            audioDurationSeconds, targetMovieDurationSeconds));
+        }
     }
 
     public List<QualityRung> resolveTargetRungs(int sourceWidth, int sourceHeight) {
@@ -258,6 +306,39 @@ public class FfmpegMediaService {
         return supported;
     }
 
+    public boolean isVideoCompatibleForCopy(MediaProbeResult probe) {
+        if (probe == null || probe.videoCodec() == null) {
+            return false;
+        }
+        return "h264".equalsIgnoreCase(probe.videoCodec().trim());
+    }
+
+    public void packageVideoCopyRendition(Path sourceVideo, Path outputDir) {
+        try {
+            Files.createDirectories(outputDir);
+        } catch (IOException ex) {
+            throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "Unable to create quality output directory");
+        }
+        Path playlist = outputDir.resolve("index.m3u8");
+        Path segments = outputDir.resolve("seg_%03d.ts");
+
+        runCommand(List.of(
+                ffmpegExecutable,
+                "-y",
+                "-i", sourceVideo.toAbsolutePath().toString(),
+                "-map", "0:v:0",
+                "-an",
+                "-c:v", "copy",
+                "-avoid_negative_ts", "make_zero",
+                "-f", "hls",
+                "-hls_time", String.valueOf(hlsSegmentSeconds),
+                "-hls_playlist_type", "vod",
+                "-hls_flags", "independent_segments",
+                "-hls_segment_filename", segments.toAbsolutePath().toString(),
+                playlist.toAbsolutePath().toString()
+        ), 600);
+    }
+
     public void transcodeVideoRendition(Path sourceVideo, Path outputDir, QualityRung rung) {
         try {
             Files.createDirectories(outputDir);
@@ -268,13 +349,15 @@ public class FfmpegMediaService {
         Path segments = outputDir.resolve("seg_%03d.ts");
 
         String filter = String.format(
-                "scale=%d:%d:force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                "scale=%d:%d:force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2,setpts=PTS-STARTPTS",
                 rung.maxWidth(), rung.maxHeight());
+        String keyframeExpr = "expr:gte(t,n_forced*" + hlsSegmentSeconds + ")";
 
         runCommand(List.of(
                 ffmpegExecutable,
                 "-y",
                 "-i", sourceVideo.toAbsolutePath().toString(),
+                "-map", "0:v:0",
                 "-an",
                 "-vf", filter,
                 "-c:v", "libx264",
@@ -283,40 +366,109 @@ public class FfmpegMediaService {
                 "-maxrate", rung.bitrateKbps() + "k",
                 "-bufsize", (rung.bitrateKbps() * 2) + "k",
                 "-pix_fmt", "yuv420p",
-                "-g", "48",
-                "-keyint_min", "48",
+                "-force_key_frames", keyframeExpr,
                 "-sc_threshold", "0",
+                "-avoid_negative_ts", "make_zero",
                 "-f", "hls",
                 "-hls_time", String.valueOf(hlsSegmentSeconds),
                 "-hls_playlist_type", "vod",
+                "-hls_flags", "independent_segments",
                 "-hls_segment_filename", segments.toAbsolutePath().toString(),
                 playlist.toAbsolutePath().toString()
-        ), 900);
+        ), 3600);
     }
 
-    public void transcodeEmbeddedAudio(Path sourceVideo, int streamIndex, Path outputDir) {
-        prepareAudioPlaylist(List.of(
+    public boolean isCompatibleForCopy(ProbedAudioStream audio, Integer targetDurationSeconds) {
+        if (audio == null) return false;
+        boolean codecOk = "aac".equalsIgnoreCase(audio.codec());
+        boolean rateOk = audio.sampleRate() == 48000 || audio.sampleRate() == 44100;
+        boolean channelsOk = audio.channelCount() > 0 && audio.channelCount() <= 2;
+        boolean durationMatches = targetDurationSeconds == null || targetDurationSeconds <= 0
+                || (audio.durationSeconds() > 0 && Math.abs(audio.durationSeconds() - targetDurationSeconds) <= 0.5);
+        return codecOk && rateOk && channelsOk && durationMatches;
+    }
+
+    public void transcodeEmbeddedAudio(Path sourceVideo, ProbedAudioStream stream, Path outputDir) {
+        List<String> baseArgs = List.of(
                 ffmpegExecutable,
                 "-y",
                 "-i", sourceVideo.toAbsolutePath().toString(),
-                "-map", "0:" + streamIndex,
+                "-map", "0:" + stream.streamIndex(),
                 "-vn"
-        ), outputDir);
+        );
+        if (isCompatibleForCopy(stream, null)) {
+            try {
+                packageAudioCopyPlaylist(baseArgs, outputDir);
+                if (isValidVodHlsPlaylist(outputDir.resolve("index.m3u8"))) {
+                    return;
+                }
+            } catch (RuntimeException ignored) {
+                // Fall back to deterministic AAC transcode
+            }
+        }
+        List<String> transcodeArgs = new ArrayList<>(baseArgs);
+        transcodeArgs.add("-af");
+        transcodeArgs.add("aresample=async=1:first_pts=0");
+        prepareAudioPlaylist(transcodeArgs, outputDir);
     }
 
-    public void transcodeExternalAudio(Path audioFile, Integer targetDurationSeconds, Path outputDir) {
-        List<String> args = new ArrayList<>(List.of(
+    public void transcodeExternalAudio(
+            Path audioFile, ProbedAudioStream probed, Integer targetDurationSeconds, Path outputDir) {
+        validateAudioDurationSync(probed.durationSeconds(), targetDurationSeconds);
+        List<String> baseArgs = List.of(
                 ffmpegExecutable,
                 "-y",
                 "-i", audioFile.toAbsolutePath().toString(),
-                "-vn",
-                "-af", "aresample=async=1:first_pts=0"
-        ));
+                "-vn"
+        );
+        if (isCompatibleForCopy(probed, targetDurationSeconds)) {
+            try {
+                packageAudioCopyPlaylist(baseArgs, outputDir);
+                if (isValidVodHlsPlaylist(outputDir.resolve("index.m3u8"))) {
+                    return;
+                }
+            } catch (RuntimeException ignored) {
+                // Fall back to deterministic AAC transcode
+            }
+        }
+        List<String> args = new ArrayList<>(baseArgs);
         if (targetDurationSeconds != null && targetDurationSeconds > 0) {
+            args.add("-af");
+            args.add("aresample=async=1:first_pts=0,apad");
             args.add("-t");
             args.add(String.valueOf(targetDurationSeconds));
+        } else {
+            args.add("-af");
+            args.add("aresample=async=1:first_pts=0");
         }
         prepareAudioPlaylist(args, outputDir);
+    }
+
+    public boolean isValidVodHlsPlaylist(Path playlistPath) {
+        if (playlistPath == null || !Files.exists(playlistPath) || !Files.isRegularFile(playlistPath)) {
+            return false;
+        }
+        try {
+            String content = Files.readString(playlistPath, StandardCharsets.UTF_8);
+            if (!content.contains("#EXTM3U") || !content.contains("#EXT-X-ENDLIST")) {
+                return false;
+            }
+            Path parent = playlistPath.getParent();
+            boolean hasSegment = false;
+            for (String line : content.split("\n")) {
+                String trimmed = line.trim();
+                if (!trimmed.isEmpty() && !trimmed.startsWith("#")) {
+                    Path seg = parent.resolve(trimmed).normalize();
+                    if (!seg.startsWith(parent) || !Files.exists(seg) || Files.size(seg) == 0) {
+                        return false;
+                    }
+                    hasSegment = true;
+                }
+            }
+            return hasSegment;
+        } catch (IOException ex) {
+            return false;
+        }
     }
 
     public void extractEmbeddedSubtitleVtt(Path sourceVideo, int streamIndex, Path outputVtt) {
@@ -605,6 +757,29 @@ public class FfmpegMediaService {
         return LANGUAGE_NAMES.getOrDefault(norm, norm.toUpperCase(Locale.ROOT));
     }
 
+    private void packageAudioCopyPlaylist(List<String> baseCmd, Path outputDir) {
+        try {
+            Files.createDirectories(outputDir);
+        } catch (IOException ex) {
+            throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "Unable to create audio HLS directory");
+        }
+        Path playlist = outputDir.resolve("index.m3u8");
+        Path segments = outputDir.resolve("seg_%03d.ts");
+
+        List<String> cmd = new ArrayList<>(baseCmd);
+        cmd.addAll(List.of(
+                "-c:a", "copy",
+                "-avoid_negative_ts", "make_zero",
+                "-f", "hls",
+                "-hls_time", String.valueOf(hlsSegmentSeconds),
+                "-hls_playlist_type", "vod",
+                "-hls_flags", "independent_segments",
+                "-hls_segment_filename", segments.toAbsolutePath().toString(),
+                playlist.toAbsolutePath().toString()
+        ));
+        runCommand(cmd, 300);
+    }
+
     private void prepareAudioPlaylist(List<String> baseCmd, Path outputDir) {
         try {
             Files.createDirectories(outputDir);
@@ -620,9 +795,11 @@ public class FfmpegMediaService {
                 "-b:a", "128k",
                 "-ac", "2",
                 "-ar", "48000",
+                "-avoid_negative_ts", "make_zero",
                 "-f", "hls",
                 "-hls_time", String.valueOf(hlsSegmentSeconds),
                 "-hls_playlist_type", "vod",
+                "-hls_flags", "independent_segments",
                 "-hls_segment_filename", segments.toAbsolutePath().toString(),
                 playlist.toAbsolutePath().toString()
         ));

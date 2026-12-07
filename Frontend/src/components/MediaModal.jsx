@@ -27,6 +27,8 @@ function MediaModal({
   const [downloaded, setDownloaded] = useState(false)
   const [details, setDetails] = useState(null)
   const [seriesInfo, setSeriesInfo] = useState(null)
+  const [movieAudioTracks, setMovieAudioTracks] = useState(null)
+  const [movieSubtitleTracks, setMovieSubtitleTracks] = useState(null)
   const [selectedSeasonIdx, setSelectedSeasonIdx] = useState(0)
   const [entitlement, setEntitlement] = useState(null)
   const [paymentModal, setPaymentModal] = useState(null)
@@ -60,6 +62,21 @@ function MediaModal({
       cineflickApi.getSeriesDetails(media.id, profileId)
         .then((res) => {
           if (!cancelled && res) setSeriesInfo(res)
+        })
+        .catch(() => {})
+    } else if ((media.type || '').toLowerCase() === 'movie') {
+      cineflickApi.getMovieAudioTracks(media.id, profileId)
+        .then((res) => {
+          if (!cancelled && Array.isArray(res?.audioTracks)) {
+            setMovieAudioTracks(res.audioTracks)
+          }
+        })
+        .catch(() => {})
+      cineflickApi.getMovieSubtitles(media.id, profileId)
+        .then((res) => {
+          if (!cancelled && Array.isArray(res?.subtitleTracks)) {
+            setMovieSubtitleTracks(res.subtitleTracks)
+          }
         })
         .catch(() => {})
     }
@@ -306,15 +323,22 @@ function MediaModal({
             <span className="rounded-full bg-blue-500/20 px-3 py-1 text-[11px] font-medium text-blue-300">
               {media.genre}
             </span>
-            <span className="rounded-full bg-white/[0.06] px-3 py-1 text-[11px] text-slate-400">
-              {media.languages?.length ? media.languages.join(' · ') : 'Hindi · English'}
-            </span>
-            <span className="rounded-full bg-white/[0.06] px-3 py-1 text-[11px] text-slate-400">
-              Subtitles
-            </span>
-            <span className="rounded-full bg-white/[0.06] px-3 py-1 text-[11px] text-slate-400">
-              Dolby Atmos
-            </span>
+            {movieAudioTracks && movieAudioTracks.length > 0 ? (
+              <span className="rounded-full bg-white/[0.06] px-3 py-1 text-[11px] text-slate-300">
+                Audio: {movieAudioTracks.map((t) => t.languageName).join(' · ')}
+              </span>
+            ) : media.languages?.length ? (
+              <span className="rounded-full bg-white/[0.06] px-3 py-1 text-[11px] text-slate-400">
+                {media.languages.join(' · ')}
+              </span>
+            ) : null}
+            {(!movieSubtitleTracks || movieSubtitleTracks.length > 0) && (
+              <span className="rounded-full bg-white/[0.06] px-3 py-1 text-[11px] text-slate-400">
+                {movieSubtitleTracks?.length
+                  ? `Subtitles: ${movieSubtitleTracks.map((s) => s.languageName).join(' · ')}`
+                  : 'Subtitles'}
+              </span>
+            )}
           </div>
 
           {/* Rate it */}

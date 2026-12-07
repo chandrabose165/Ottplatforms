@@ -19,7 +19,7 @@ const secondaryBtnClass =
 const dangerBtnClass =
   'rounded-lg border border-red-500/25 px-3 py-1.5 text-[11px] font-semibold text-red-300 transition hover:border-red-500/50 hover:bg-red-500/10 disabled:opacity-50'
 
-const IN_PROGRESS_STATUSES = new Set(['UPLOADING', 'UPLOADED', 'ANALYZING', 'PROCESSING', 'TRANSCODING', 'GENERATING_HLS', 'PACKAGING'])
+const IN_PROGRESS_STATUSES = new Set(['PENDING', 'UPLOADING', 'UPLOADED', 'ANALYZING', 'PROCESSING', 'TRANSCODING', 'GENERATING_HLS', 'PACKAGING'])
 
 function AdminMediaManager({ mediaId, onMediaUpdated, onClose }) {
   const [assets, setAssets] = useState(null)
@@ -34,6 +34,8 @@ function AdminMediaManager({ mediaId, onMediaUpdated, onClose }) {
   const [audioCustomName, setAudioCustomName] = useState('')
   const [audioTrackName, setAudioTrackName] = useState('Hindi')
   const [audioDefault, setAudioDefault] = useState(false)
+  const [audioReplace, setAudioReplace] = useState(false)
+  const [audioUploadPct, setAudioUploadPct] = useState(null)
   const [audioFile, setAudioFile] = useState(null)
 
   // Subtitle upload state
@@ -74,7 +76,9 @@ function AdminMediaManager({ mediaId, onMediaUpdated, onClose }) {
   }, [mediaId])
 
   const statusUpper = String(assets?.processingStatus || '').toUpperCase()
-  const isProcessing = IN_PROGRESS_STATUSES.has(statusUpper)
+  const hasProcessingAudio = Array.isArray(assets?.audioTracks)
+    && assets.audioTracks.some((t) => IN_PROGRESS_STATUSES.has(String(t.status || '').toUpperCase()))
+  const isProcessing = IN_PROGRESS_STATUSES.has(statusUpper) || hasProcessingAudio
 
   useEffect(() => {
     if (!isProcessing) return undefined
@@ -232,6 +236,7 @@ function AdminMediaManager({ mediaId, onMediaUpdated, onClose }) {
     }
     setError('')
     setActionBusy(true)
+    setAudioUploadPct(0)
     try {
       const fd = new FormData()
       fd.append('file', audioFile)
@@ -239,15 +244,18 @@ function AdminMediaManager({ mediaId, onMediaUpdated, onClose }) {
       fd.append('languageName', name)
       fd.append('trackName', audioTrackName.trim() || name)
       fd.append('defaultTrack', String(audioDefault))
-      const res = await cineflickApi.addAdminAudioTrack(mediaId, fd)
+      fd.append('replace', String(audioReplace))
+      const res = await cineflickApi.addAdminAudioTrack(mediaId, fd, setAudioUploadPct)
       setAssets(res)
       if (res?.media) onMediaUpdated?.(res.media)
       setAudioFile(null)
       setAudioDefault(false)
+      setAudioReplace(false)
     } catch (err) {
       setError(err?.message || 'Failed to upload dubbed audio track')
     } finally {
       setActionBusy(false)
+      setAudioUploadPct(null)
     }
   }
 
@@ -268,11 +276,46 @@ function AdminMediaManager({ mediaId, onMediaUpdated, onClose }) {
     setError('')
     setActionBusy(true)
     try {
-      const res = await cineflickApi.removeAdminAudioTrack(mediaId, trackId)
-      setAssets(res)
-      if (res?.media) onMediaUpdated?.(res.media)
+      await cineflickApi.deleteAdminMovieAudioTrack(mediaId, trackId)
+      await refreshAssets()
     } catch (err) {
       setError(err?.message || 'Unable to remove audio track')
+    } finally {
+      setActionBusy(false)
+    }
+  }
+
+  async function handleReplaceAudioFile(trackId, file) {
+    if (!file) return
+    const ext = getExtension(file.name)
+    if (!ALLOWED_AUDIO_EXTS.includes(ext)) {
+      setError(`Unsupported audio format '.${ext}'. Supported: ${ALLOWED_AUDIO_EXTS.join(', ')}`)
+      return
+    }
+    setError('')
+    setActionBusy(true)
+    setAudioUploadPct(0)
+    try {
+      const fd = new FormData()
+      fd.append('file', file)
+      await cineflickApi.replaceAdminMovieAudioTrack(mediaId, trackId, fd, setAudioUploadPct)
+      await refreshAssets()
+    } catch (err) {
+      setError(err?.message || 'Unable to replace audio track')
+    } finally {
+      setActionBusy(false)
+      setAudioUploadPct(null)
+    }
+  }
+
+  async function handleRetryAudio(trackId) {
+    setError('')
+    setActionBusy(true)
+    try {
+      await cineflickApi.retryAdminMovieAudioTrack(mediaId, trackId)
+      await refreshAssets()
+    } catch (err) {
+      setError(err?.message || 'Unable to retry audio track processing')
     } finally {
       setActionBusy(false)
     }
@@ -584,9 +627,22 @@ function AdminMediaManager({ mediaId, onMediaUpdated, onClose }) {
       {/* Audio Tracks */}
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-4">
-          <h5 className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-300">
-            Audio Tracks ({assets?.audioTracks?.length || 0})
-          </h5>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h5 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+              Add Audio Languages ({assets?.audioTracks?.length || 0})
+            </h5>
+            {assets?.audioTracks?.length > 0 && (
+              <span className="text-[10px] text-slate-400">
+                Ready: {assets.audioTracks.filter((t) => String(t.status || '').toUpperCase() === 'READY').length}
+                {assets.audioTracks.some((t) => IN_PROGRESS_STATUSES.has(String(t.status || '').toUpperCase()))
+                  ? ` · Processing: ${assets.audioTracks.filter((t) => IN_PROGRESS_STATUSES.has(String(t.status || '').toUpperCase())).length}`
+                  : ''}
+                {assets.audioTracks.some((t) => String(t.status || '').toUpperCase() === 'FAILED')
+                  ? ` · Failed: ${assets.audioTracks.filter((t) => String(t.status || '').toUpperCase() === 'FAILED').length}`
+                  : ''}
+              </span>
+            )}
+          </div>
           {assets?.audioTracks?.length > 0 ? (
             <ul className="mb-4 space-y-2">
               {assets.audioTracks.map((track) => (
@@ -594,7 +650,7 @@ function AdminMediaManager({ mediaId, onMediaUpdated, onClose }) {
                   className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.07] bg-white/[0.03] px-3 py-2 text-[11px]"
                   key={track.id}
                 >
-                  <div>
+                  <div className="min-w-0">
                     <p className="font-semibold text-white">
                       {track.trackName}
                       {track.originalTrack && (
@@ -603,13 +659,19 @@ function AdminMediaManager({ mediaId, onMediaUpdated, onClose }) {
                       {track.defaultTrack && (
                         <span className="ml-1.5 rounded bg-green-500/20 px-1.5 py-0.5 text-[9px] text-green-300">Default</span>
                       )}
+                      <span className={`ml-1.5 rounded border px-1.5 py-0.5 text-[9px] font-bold ${statusBadgeClass(track.status)}`}>
+                        {track.status}
+                      </span>
                     </p>
                     <p className="text-[10px] text-slate-400">
-                      {track.languageName} ({track.languageCode}) · {track.codec} {track.channels} · {track.status}
+                      {track.languageName} ({track.languageCode}) · {track.codec} {track.channels}
                     </p>
+                    {track.errorMessage && (
+                      <p className="mt-0.5 text-[10px] text-red-300">{track.errorMessage}</p>
+                    )}
                   </div>
-                  <div className="flex gap-1.5">
-                    {!track.defaultTrack && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {!track.defaultTrack && String(track.status || '').toUpperCase() === 'READY' && (
                       <button
                         className={secondaryBtnClass}
                         disabled={actionBusy}
@@ -617,6 +679,31 @@ function AdminMediaManager({ mediaId, onMediaUpdated, onClose }) {
                         type="button"
                       >
                         Set Default
+                      </button>
+                    )}
+                    <label className={`${secondaryBtnClass} cursor-pointer`}>
+                      Replace
+                      <input
+                        accept={ALLOWED_AUDIO_EXTS.map((e) => `.${e}`).join(',')}
+                        aria-label={`Replace ${track.languageName} audio file`}
+                        className="hidden"
+                        disabled={actionBusy}
+                        onChange={(e) => {
+                          const f = e.target.files?.[0]
+                          e.target.value = ''
+                          handleReplaceAudioFile(track.id, f)
+                        }}
+                        type="file"
+                      />
+                    </label>
+                    {String(track.status || '').toUpperCase() === 'FAILED' && (
+                      <button
+                        className={secondaryBtnClass}
+                        disabled={actionBusy}
+                        onClick={() => handleRetryAudio(track.id)}
+                        type="button"
+                      >
+                        Retry
                       </button>
                     )}
                     <button
@@ -693,12 +780,20 @@ function AdminMediaManager({ mediaId, onMediaUpdated, onClose }) {
                 />
                 Default
               </label>
+              <label className="flex items-center gap-1.5 text-[11px] text-slate-300">
+                <input
+                  checked={audioReplace}
+                  onChange={(e) => setAudioReplace(e.target.checked)}
+                  type="checkbox"
+                />
+                Replace existing
+              </label>
               <button
                 className="rounded-lg bg-red-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-red-500 disabled:opacity-50"
                 disabled={actionBusy}
                 type="submit"
               >
-                Upload Audio
+                {audioUploadPct !== null ? `Uploading ${audioUploadPct}%` : 'Upload Audio'}
               </button>
             </div>
           </form>

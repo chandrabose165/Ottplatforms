@@ -173,8 +173,9 @@ public class AdminController {
             @RequestParam("languageCode") String languageCode,
             @RequestParam(value = "languageName", required = false) String languageName,
             @RequestParam(value = "trackName", required = false) String trackName,
-            @RequestParam(value = "defaultTrack", required = false, defaultValue = "false") boolean defaultTrack) {
-        processingService.addDubbedAudioTrack(id, audioFile, languageCode, languageName, trackName, defaultTrack);
+            @RequestParam(value = "defaultTrack", required = false, defaultValue = "false") boolean defaultTrack,
+            @RequestParam(value = "replace", required = false, defaultValue = "false") boolean replace) {
+        processingService.addDubbedAudioTrack(id, audioFile, languageCode, languageName, trackName, defaultTrack, replace);
         return ResponseEntity.status(HttpStatus.CREATED).body(adminService.getMediaAssets(id));
     }
 
@@ -192,6 +193,85 @@ public class AdminController {
             @PathVariable Long trackId) {
         processingService.removeAudioTrack(id, trackId);
         return ResponseEntity.ok(adminService.getMediaAssets(id));
+    }
+
+    @PostMapping("/admin/content/{id}/audio/{trackId}/retry")
+    public ResponseEntity<MediaAssetsResponse> retryContentAudioTrack(
+            @PathVariable String id,
+            @PathVariable Long trackId) {
+        processingService.retryAudioTrack(id, trackId);
+        return ResponseEntity.ok(adminService.getMediaAssets(id));
+    }
+
+    // --- ADMIN MOVIE MULTI-AUDIO TRACK APIs ---
+
+    @PostMapping(value = "/admin/movies/{movieId}/audio-tracks", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<AdminAudioTracksStatusResponse> uploadMovieAudioTrack(
+            @PathVariable String movieId,
+            @RequestParam("file") MultipartFile audioFile,
+            @RequestParam("languageCode") String languageCode,
+            @RequestParam(value = "languageName", required = false) String languageName,
+            @RequestParam(value = "trackName", required = false) String trackName,
+            @RequestParam(value = "defaultTrack", required = false, defaultValue = "false") boolean defaultTrack,
+            @RequestParam(value = "replace", required = false, defaultValue = "false") boolean replace) {
+        processingService.addDubbedAudioTrack(
+                movieId, audioFile, languageCode, languageName, trackName, defaultTrack, replace);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(processingService.getAdminAudioTracksStatus(movieId));
+    }
+
+    @GetMapping("/admin/movies/{movieId}/audio-tracks")
+    public ResponseEntity<List<AdminAudioTrackItem>> getAdminMovieAudioTracks(@PathVariable String movieId) {
+        return ResponseEntity.ok(processingService.getAdminAudioTracks(movieId));
+    }
+
+    @PutMapping(value = "/admin/movies/{movieId}/audio-tracks/{trackId}", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<AdminAudioTracksStatusResponse> replaceMovieAudioTrackMultipart(
+            @PathVariable String movieId,
+            @PathVariable Long trackId,
+            @RequestParam(value = "file", required = false) MultipartFile audioFile,
+            @RequestParam(value = "languageCode", required = false) String languageCode,
+            @RequestParam(value = "languageName", required = false) String languageName,
+            @RequestParam(value = "trackName", required = false) String trackName,
+            @RequestParam(value = "defaultTrack", required = false) Boolean defaultTrack) {
+        processingService.updateOrReplaceAudioTrack(
+                movieId, trackId, audioFile, languageCode, languageName, trackName, defaultTrack);
+        return ResponseEntity.ok(processingService.getAdminAudioTracksStatus(movieId));
+    }
+
+    @PutMapping(value = "/admin/movies/{movieId}/audio-tracks/{trackId}", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<AdminAudioTracksStatusResponse> updateMovieAudioTrackJson(
+            @PathVariable String movieId,
+            @PathVariable Long trackId,
+            @RequestBody(required = false) java.util.Map<String, Object> body) {
+        String languageCode = body != null && body.get("languageCode") != null ? String.valueOf(body.get("languageCode")) : null;
+        String languageName = body != null && body.get("languageName") != null ? String.valueOf(body.get("languageName")) : null;
+        String trackName = body != null && body.get("trackName") != null ? String.valueOf(body.get("trackName")) : null;
+        Boolean defaultTrack = body != null && body.get("defaultTrack") instanceof Boolean b ? b : null;
+        processingService.updateOrReplaceAudioTrack(
+                movieId, trackId, null, languageCode, languageName, trackName, defaultTrack);
+        return ResponseEntity.ok(processingService.getAdminAudioTracksStatus(movieId));
+    }
+
+    @DeleteMapping("/admin/movies/{movieId}/audio-tracks/{trackId}")
+    public ResponseEntity<Void> deleteMovieAudioTrack(
+            @PathVariable String movieId,
+            @PathVariable Long trackId) {
+        processingService.removeAudioTrack(movieId, trackId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping("/admin/movies/{movieId}/audio-tracks/status")
+    public ResponseEntity<AdminAudioTracksStatusResponse> getMovieAudioTracksStatus(@PathVariable String movieId) {
+        return ResponseEntity.ok(processingService.getAdminAudioTracksStatus(movieId));
+    }
+
+    @PostMapping("/admin/movies/{movieId}/audio-tracks/{trackId}/retry")
+    public ResponseEntity<AdminAudioTracksStatusResponse> retryMovieAudioTrack(
+            @PathVariable String movieId,
+            @PathVariable Long trackId) {
+        processingService.retryAudioTrack(movieId, trackId);
+        return ResponseEntity.ok(processingService.getAdminAudioTracksStatus(movieId));
     }
 
     @GetMapping("/admin/content/{id}/subtitles")
@@ -315,8 +395,9 @@ public class AdminController {
             @RequestParam("languageCode") String languageCode,
             @RequestParam(value = "languageName", required = false) String languageName,
             @RequestParam(value = "trackName", required = false) String trackName,
-            @RequestParam(value = "defaultTrack", required = false, defaultValue = "false") boolean defaultTrack) {
-        processingService.addDubbedAudioTrack("ep-" + episodeId, audioFile, languageCode, languageName, trackName, defaultTrack);
+            @RequestParam(value = "defaultTrack", required = false, defaultValue = "false") boolean defaultTrack,
+            @RequestParam(value = "replace", required = false, defaultValue = "false") boolean replace) {
+        processingService.addDubbedAudioTrack("ep-" + episodeId, audioFile, languageCode, languageName, trackName, defaultTrack, replace);
         return ResponseEntity.status(HttpStatus.CREATED).body(adminService.getEpisodeDetailsForAdmin(episodeId));
     }
 
